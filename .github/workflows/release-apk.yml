@@ -4,14 +4,15 @@ on:
   push:
     branches:
       - main
+      - master
     tags:
       - "v*"
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag name (e.g. v1.0.0)"
+        description: "Release tag name (e.g. v1.0.1)"
         required: false
-        default: "v1.0.0"
+        default: ""
 
 permissions:
   contents: write
@@ -34,7 +35,9 @@ jobs:
         uses: android-actions/setup-android@v3
 
       - name: Accept Android SDK licenses
-        run: yes | sdkmanager --licenses > /dev/null || true
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-36.1" || true
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -58,7 +61,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.tag_name }}" ]]; then
             TAG="${{ github.event.inputs.tag_name }}"
           else
-            TAG="v1.0.0"
+            TAG="v1.0.${GITHUB_RUN_NUMBER}"
           fi
           APK_OUT="Folio-${TAG}.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "${APK_OUT}"
@@ -78,8 +81,9 @@ jobs:
           name: Folio ${{ steps.release_meta.outputs.tag }}
           body: |
             Installable Android APK for **Folio** (Notes & Focus).
-            Download `${{ steps.release_meta.outputs.apk_file }}` below to install on Android.
+            Download `${{ steps.release_meta.outputs.apk_file }}` below to install on Android 9+.
           files: ${{ steps.release_meta.outputs.apk_file }}
           make_latest: true
+          overwrite_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
