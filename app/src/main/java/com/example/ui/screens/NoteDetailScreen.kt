@@ -127,6 +127,7 @@ fun NoteDetailScreen(
     onRunAiAction: (label: String, instruction: String) -> Unit,
     onApplyAiText: (text: String, replaceBody: Boolean) -> Unit,
     onDismissAiResult: () -> Unit,
+    onOpenApiSettings: () -> Unit,
     onOpenRelated: (String) -> Unit,
     onNewNote: () -> Unit,
     modifier: Modifier = Modifier
@@ -533,7 +534,8 @@ fun NoteDetailScreen(
                     noteId = note.id,
                     coverState = aiCoverState,
                     onGenerate = onGeneratePosterCover,
-                    onClearError = onClearAiCoverError
+                    onClearError = onClearAiCoverError,
+                    onOpenApiSettings = onOpenApiSettings
                 )
             }
 
@@ -547,7 +549,8 @@ fun NoteDetailScreen(
                     aiState = aiState,
                     onRunAction = onRunAiAction,
                     onApplyText = onApplyAiText,
-                    onDismissResult = onDismissAiResult
+                    onDismissResult = onDismissAiResult,
+                    onOpenApiSettings = onOpenApiSettings
                 )
             }
 
@@ -1141,7 +1144,8 @@ private fun InlineGeminiStudioCard(
     aiState: AiEditorialState,
     onRunAction: (label: String, instruction: String) -> Unit,
     onApplyText: (text: String, replaceBody: Boolean) -> Unit,
-    onDismissResult: () -> Unit
+    onDismissResult: () -> Unit,
+    onOpenApiSettings: () -> Unit
 ) {
     val tokens = LocalFolioTokens.current
     var customPrompt by remember { mutableStateOf("") }
@@ -1387,29 +1391,40 @@ private fun InlineGeminiStudioCard(
                 }
             }
             is AiEditorialState.Error -> {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
                         .background(FolioDangerBg)
                         .border(1.dp, FolioDanger.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
                         .padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = aiState.message,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = FolioDanger,
-                        modifier = Modifier.weight(1f)
+                        color = FolioDanger
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    LiquidGlassPill(
-                        onClick = onDismissResult,
-                        minHeight = 32.dp,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Dismiss", color = tokens.textPrimary, style = MaterialTheme.typography.labelSmall)
+                        LiquidGlassPill(
+                            onClick = onOpenApiSettings,
+                            accentFill = true,
+                            minHeight = 34.dp,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
+                            modifier = Modifier.testTag("editorial_replace_api_btn")
+                        ) {
+                            Text("Replace API Key", color = tokens.onAccent, style = MaterialTheme.typography.labelSmall)
+                        }
+                        LiquidGlassPill(
+                            onClick = onDismissResult,
+                            minHeight = 34.dp,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text("Dismiss", color = tokens.textPrimary, style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
             }
@@ -1422,7 +1437,8 @@ private fun InlineAiPosterStudioCard(
     noteId: String,
     coverState: AiCoverGenState,
     onGenerate: (PosterArtStyle, String) -> Unit,
-    onClearError: () -> Unit
+    onClearError: () -> Unit,
+    onOpenApiSettings: () -> Unit
 ) {
     val tokens = LocalFolioTokens.current
     var selectedStyle by remember(noteId) { mutableStateOf(PosterArtStyle.CINEMATIC_EDITORIAL) }
@@ -1566,29 +1582,40 @@ private fun InlineAiPosterStudioCard(
         }
 
         if (errorMsg != null) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
                     .background(FolioDangerBg)
                     .border(1.dp, FolioDanger.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
                     .padding(12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
                     text = errorMsg,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = FolioDanger,
-                    modifier = Modifier.weight(1f)
+                    color = FolioDanger
                 )
-                Spacer(modifier = Modifier.width(8.dp))
-                LiquidGlassPill(
-                    onClick = onClearError,
-                    minHeight = 32.dp,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Dismiss", color = tokens.textPrimary, style = MaterialTheme.typography.labelSmall)
+                    LiquidGlassPill(
+                        onClick = onOpenApiSettings,
+                        accentFill = true,
+                        minHeight = 34.dp,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
+                        modifier = Modifier.testTag("poster_replace_api_btn")
+                    ) {
+                        Text("Replace API Key", color = tokens.onAccent, style = MaterialTheme.typography.labelSmall)
+                    }
+                    LiquidGlassPill(
+                        onClick = onClearError,
+                        minHeight = 34.dp,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text("Dismiss", color = tokens.textPrimary, style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
         }

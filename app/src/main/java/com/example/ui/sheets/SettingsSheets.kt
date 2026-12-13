@@ -821,6 +821,7 @@ fun AiThemeSheet(
     onGenerateWithGemini: (moodPrompt: String, imageUri: Uri?) -> Unit,
     onApplyJson: (String) -> Boolean,
     onResetDefault: () -> Unit,
+    onOpenApiSettings: () -> Unit,
     onPromptCopied: () -> Unit
 ) {
     val tokens = LocalFolioTokens.current
@@ -978,19 +979,29 @@ fun AiThemeSheet(
                 }
 
                 if (genState is AiThemeGenState.Error) {
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .background(FolioDangerBg)
                             .border(1.dp, FolioDanger.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
-                            .padding(10.dp)
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
                             text = genState.message,
                             style = MaterialTheme.typography.bodyMedium,
                             color = FolioDanger
                         )
+                        LiquidGlassPill(
+                            onClick = onOpenApiSettings,
+                            accentFill = true,
+                            minHeight = 34.dp,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
+                            modifier = Modifier.testTag("theme_replace_api_btn")
+                        ) {
+                            Text("Replace API Key", color = tokens.onAccent, style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
             }

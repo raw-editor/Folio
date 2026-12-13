@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,12 +45,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.platform.firebase.attemptAutoSignIn
 import com.example.platform.firebase.onGoogleSignInClicked
@@ -57,6 +59,7 @@ import com.example.ui.components.AmbientHeaderGlow
 import com.example.ui.components.LiquidGlassPill
 import com.example.ui.theme.FolioDanger
 import com.example.ui.theme.LocalFolioTokens
+import kotlinx.coroutines.delay
 
 @Composable
 fun AuthScreen(
@@ -69,22 +72,28 @@ fun AuthScreen(
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var isLoading by remember { mutableStateOf(false) }
-    var isAutoChecking by remember { mutableStateOf(true) }
+    var isAutoChecking by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
+    // Defer silent auto-sign-in until after the initial window SurfaceSyncGroup frame commits
     LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = {
-                isAutoChecking = false
-                onAuthSuccess()
-            },
-            onUnauthenticated = {
-                isAutoChecking = false
-            },
-            scope = scope
-        )
+        withFrameNanos { }
+        delay(350L)
+        if (!isLoading) {
+            isAutoChecking = true
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = {
+                    isAutoChecking = false
+                    onAuthSuccess()
+                },
+                onUnauthenticated = {
+                    isAutoChecking = false
+                },
+                scope = scope
+            )
+        }
     }
 
     Box(
@@ -145,10 +154,19 @@ fun AuthScreen(
                         .fillMaxWidth()
                         .height(250.dp)
                         .clip(RoundedCornerShape(30.dp))
+                        .background(Color(0xFF0E1626))
                         .border(1.dp, tokens.glassBorder, RoundedCornerShape(30.dp))
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.cover_twilight),
+                    val coverRequest = remember(context) {
+                        ImageRequest.Builder(context)
+                            .data(R.drawable.cover_twilight)
+                            .size(800, 600)
+                            .allowRgb565(true)
+                            .crossfade(180)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = coverRequest,
                         contentDescription = "Folio editorial artwork",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

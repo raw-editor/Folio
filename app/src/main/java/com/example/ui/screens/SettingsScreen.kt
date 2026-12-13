@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Restore
@@ -75,6 +76,7 @@ fun SettingsScreen(
     onOpenNotification: () -> Unit,
     onOpenFont: () -> Unit,
     onOpenAiTheme: () -> Unit,
+    onOpenAiApi: () -> Unit,
     onAnimSpeedChange: (Float) -> Unit,
     onNoteSpacingChange: (Int) -> Unit,
     onCardRoundnessChange: (Int) -> Unit,
@@ -241,6 +243,15 @@ fun SettingsScreen(
                     testTag = "settings_ai_theme_row",
                     onClick = onOpenAiTheme
                 )
+                HorizontalDivider(color = tokens.glassBorderSubtle, modifier = Modifier.padding(horizontal = 16.dp))
+                SettingsActionRow(
+                    icon = Icons.Filled.Key,
+                    title = "AI API & Quota",
+                    trailingLabel = if (settings.isUsingCustomApiKey) "Custom Key" else "Built-in AI",
+                    highlightTrailing = settings.isUsingCustomApiKey,
+                    testTag = "settings_ai_api_row",
+                    onClick = onOpenAiApi
+                )
             }
 
             // Preferences Card with live sliders & Sort segmented pill
@@ -402,8 +413,13 @@ fun ProfileAvatarCircle(
             avatar.startsWith("cover:") -> {
                 val coverId = avatar.removePrefix("cover:")
                 val cover = FolioAssets.coverById(coverId)
-                Image(
-                    painter = painterResource(id = cover.drawableRes),
+                AsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current)
+                        .data(cover.drawableRes)
+                        .size(160, 160)
+                        .allowRgb565(true)
+                        .crossfade(true)
+                        .build(),
                     contentDescription = cover.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()

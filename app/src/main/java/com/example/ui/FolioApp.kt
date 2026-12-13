@@ -55,6 +55,7 @@ import com.example.ui.screens.FocusScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.NoteDetailScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.sheets.AiApiConfigSheet
 import com.example.ui.sheets.AiThemeSheet
 import com.example.ui.sheets.AppFontSheet
 import com.example.ui.sheets.CustomNotificationSheet
@@ -137,6 +138,7 @@ private fun AuthenticatedFolioContent(
     val aiEditorialState by viewModel.aiEditorialState.collectAsStateWithLifecycle()
     val aiThemeGenState by viewModel.aiThemeGenState.collectAsStateWithLifecycle()
     val aiCoverGenState by viewModel.aiCoverGenState.collectAsStateWithLifecycle()
+    val aiKeyTestState by viewModel.aiKeyTestState.collectAsStateWithLifecycle()
 
     LaunchedEffect(dataState.cloudSyncError) {
         val err = dataState.cloudSyncError
@@ -285,6 +287,7 @@ private fun AuthenticatedFolioContent(
                                 onOpenNotification = { viewModel.openSheet(ActiveSheet.CustomNotification) },
                                 onOpenFont = { viewModel.openSheet(ActiveSheet.AppFont) },
                                 onOpenAiTheme = { viewModel.openSheet(ActiveSheet.AiTheme) },
+                                onOpenAiApi = { viewModel.openSheet(ActiveSheet.AiApiConfig) },
                                 onAnimSpeedChange = viewModel::updateAnimSpeed,
                                 onNoteSpacingChange = viewModel::updateNoteSpacing,
                                 onCardRoundnessChange = viewModel::updateCardRoundness,
@@ -358,6 +361,7 @@ private fun AuthenticatedFolioContent(
                             viewModel.applyAiOutputToNote(liveMountedNote, text, replace)
                         },
                         onDismissAiResult = viewModel::clearAiEditorialState,
+                        onOpenApiSettings = { viewModel.openSheet(ActiveSheet.AiApiConfig) },
                         onOpenRelated = { id -> viewModel.openNote(id) },
                         onNewNote = { viewModel.openSheet(ActiveSheet.NewNote) }
                     )
@@ -418,7 +422,16 @@ private fun AuthenticatedFolioContent(
                     onGenerateWithGemini = viewModel::generateAiThemeWithGemini,
                     onApplyJson = viewModel::applyJsonTheme,
                     onResetDefault = viewModel::resetThemeToDefault,
+                    onOpenApiSettings = { viewModel.openSheet(ActiveSheet.AiApiConfig) },
                     onPromptCopied = { viewModel.showToast("Prompt Copied ✓") }
+                )
+                ActiveSheet.AiApiConfig -> AiApiConfigSheet(
+                    settings = dataState.settings,
+                    testState = aiKeyTestState,
+                    onDismiss = viewModel::dismissSheet,
+                    onTestKey = viewModel::testCustomApiKey,
+                    onSaveConfig = viewModel::saveAiApiConfig,
+                    onResetDefault = viewModel::resetAiApiToDefault
                 )
                 is ActiveSheet.DeleteConfirm -> DeleteConfirmSheet(
                     noteTitle = sheet.noteTitle,

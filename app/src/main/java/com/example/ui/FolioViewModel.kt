@@ -20,6 +20,7 @@ import com.example.data.model.HomeFilter
 import com.example.data.model.NoteEntity
 import com.example.data.model.SortOrder
 import com.example.data.repository.FolioRepository
+import com.example.platform.ai.AiRuntimeConfig
 import com.example.platform.ai.FolioAiService
 import com.example.platform.ai.PosterArtStyle
 import com.example.platform.export.ExportResult
@@ -73,6 +74,13 @@ sealed interface AiCoverGenState {
     data class Error(val noteId: String, val message: String) : AiCoverGenState
 }
 
+sealed interface AiKeyTestState {
+    data object Idle : AiKeyTestState
+    data object Testing : AiKeyTestState
+    data class Success(val message: String) : AiKeyTestState
+    data class Error(val message: String) : AiKeyTestState
+}
+
 sealed interface ActiveSheet {
     data object None : ActiveSheet
     data object NewNote : ActiveSheet
@@ -81,6 +89,7 @@ sealed interface ActiveSheet {
     data object CustomNotification : ActiveSheet
     data object AppFont : ActiveSheet
     data object AiTheme : ActiveSheet
+    data object AiApiConfig : ActiveSheet
     data class DeleteConfirm(val noteId: String, val noteTitle: String) : ActiveSheet
 }
 
@@ -114,8 +123,22 @@ class FolioViewModel(
     private val _aiCoverGenState = MutableStateFlow<AiCoverGenState>(AiCoverGenState.Idle)
     val aiCoverGenState: StateFlow<AiCoverGenState> = _aiCoverGenState.asStateFlow()
 
+    private val _aiKeyTestState = MutableStateFlow<AiKeyTestState>(AiKeyTestState.Idle)
+    val aiKeyTestState: StateFlow<AiKeyTestState> = _aiKeyTestState.asStateFlow()
+
     private var aiEditorialJob: Job? = null
     private var aiCoverJob: Job? = null
+    private var aiKeyTestJob: Job? = null
+
+    private fun currentAiConfig(): AiRuntimeConfig {
+        val s = dataState.value.settings
+        return AiRuntimeConfig(
+            useCustomKey = s.aiUseCustomApiKey,
+            customApiKey = s.customGeminiApiKey,
+            customTextModel = s.customTextModel,
+            customImageModel = s.customImageModel
+        )
+    }
 
     // Two-tier Flow error handling: unwrap CancellationException -> FirebaseFirestoreException
     private val cloudNotesFlow: StateFlow<CloudStreamState<List<FirestoreNoteDoc>>> =
@@ -314,12 +337,58 @@ class FolioViewModel(
         if (sheet is ActiveSheet.AiTheme) {
             _aiThemeGenState.value = AiThemeGenState.Idle
         }
+        if (sheet is ActiveSheet.AiApiConfig) {
+            _aiKeyTestState.value = AiKeyTestState.Idle
+        }
         _activeSheet.value = sheet
     }
 
     fun dismissSheet() {
         _activeSheet.value = ActiveSheet.None
         _aiThemeGenState.value = AiThemeGenState.Idle
+        _aiKeyTestState.value = AiKeyTestState.Idle
+    }
+
+    fun testCustomApiKey(apiKey: String, textModel: String) {
+        aiKeyTestJob?.cancel()
+        aiKeyTestJob = viewModelScope.launch {
+            _aiKeyTestState.value = AiKeyTestState.Testing
+            val res = aiService.testCustomApiKey(apiKey, textModel)
+            res.onSuccess { msg ->
+                _aiKeyTestState.value = AiKeyTestState.Success(msg)
+            }.onFailure { err ->
+                _aiKeyTestState.value = AiKeyTestState.Error(
+                    err.localizedMessage ?: "Connection test failed."
+                )
+            }
+        }
+    }
+
+    fun saveAiApiConfig(
+        useCustomKey: Boolean,
+        apiKey: String,
+        textModel: String,
+        imageModel: String
+    ) {
+        viewModelScope.launch {
+            if (useCustomKey && apiKey.isBlank()) {
+                _aiKeyTestState.value = AiKeyTestState.Error("Paste a Gemini API key before activating custom mode.")
+                return@launch
+            }
+            repository.updateAiApiConfig(useCustomKey, apiKey, textModel, imageModel)
+            _activeSheet.value = ActiveSheet.None
+            _aiKeyTestState.value = AiKeyTestState.Idle
+            showToast(if (useCustomKey) "Custom Gemini API Key Active ✓" else "Switched to Built-in AI ✓")
+        }
+    }
+
+    fun resetAiApiToDefault() {
+        viewModelScope.launch {
+            repository.updateAiApiConfig(false, "", "gemini-2.5-flash", "gemini-2.5-flash-image")
+            _activeSheet.value = ActiveSheet.None
+            _aiKeyTestState.value = AiKeyTestState.Idle
+            showToast("Reset to Built-in Firebase AI ✓")
+        }
     }
 
     // Gemini Editorial Assistant inside Note Detail
@@ -333,6 +402,7 @@ class FolioViewModel(
                     noteCategory = note.category,
                     noteBody = note.body,
                     instruction = instruction,
+                    config = currentAiConfig(),
                     onChunk = { accumulated ->
                         _aiEditorialState.value = AiEditorialState.Streaming(label, accumulated)
                     }
@@ -345,6 +415,9 @@ class FolioViewModel(
             } catch (e: TimeoutCancellationException) {
                 Log.e(AI_TAG, "Gemini editorial generation timed out", e)
                 _aiEditorialState.value = AiEditorialState.Error("Gemini timed out. Please try again.")
+            } catch (e: QuotaExceededException) {
+                Log.e(AI_TAG, "Gemini editorial quota exceeded", e)
+                _aiEditorialState.value = AiEditorialState.Error("AI quota reached. Tap Replace API Key to switch to your own Gemini key.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -384,7 +457,12 @@ class FolioViewModel(
         viewModelScope.launch {
             _aiThemeGenState.value = AiThemeGenState.Loading
             try {
-                val palette = aiService.generateThemePalette(appContext, moodPrompt, imageUri)
+                val palette = aiService.generateThemePalette(
+                    context = appContext,
+                    moodPrompt = moodPrompt,
+                    imageUri = imageUri,
+                    config = currentAiConfig()
+                )
                 repository.updateTheme(palette.name, palette.accentHex, palette.bgHex)
                 cloudRepository.syncTheme(palette.name, palette.accentHex, palette.bgHex)
                 _aiThemeGenState.value = AiThemeGenState.Idle
@@ -393,6 +471,9 @@ class FolioViewModel(
             } catch (e: TimeoutCancellationException) {
                 Log.e(AI_TAG, "Gemini theme generation timed out", e)
                 _aiThemeGenState.value = AiThemeGenState.Error("Theme generation timed out. Please try again.")
+            } catch (e: QuotaExceededException) {
+                Log.e(AI_TAG, "Gemini theme quota exceeded", e)
+                _aiThemeGenState.value = AiThemeGenState.Error("AI quota reached. Tap Replace API Key below to use your own Gemini key.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -419,7 +500,8 @@ class FolioViewModel(
                     noteCategory = note.category,
                     noteBody = note.body,
                     style = style,
-                    customDirection = customDirection
+                    customDirection = customDirection,
+                    config = currentAiConfig()
                 )
                 val savedPath = repository.saveGeneratedCoverBitmap(bitmap, note.id)
                 bitmap.recycle()

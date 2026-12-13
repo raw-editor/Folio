@@ -21,17 +21,20 @@ import kotlin.math.min
 
 class FolioRepository(private val context: Context) {
 
-    private val db = FolioDatabase.getInstance(context)
-    private val noteDao = db.noteDao()
-    private val focusDao = db.focusSessionDao()
+    private val db by lazy { FolioDatabase.getInstance(context) }
+    private val noteDao by lazy { db.noteDao() }
+    private val focusDao by lazy { db.focusSessionDao() }
     val settingsStore = SettingsDataStore(context)
 
-    private val localCoverPrefs = context.applicationContext
-        .getSharedPreferences("folio_local_covers", Context.MODE_PRIVATE)
-    private val _localCustomCovers = kotlinx.coroutines.flow.MutableStateFlow<Map<String, String>>(
-        loadLocalCoversMap()
-    )
-    val localCustomCoversFlow: Flow<Map<String, String>> = _localCustomCovers
+    private val localCoverPrefs by lazy {
+        context.applicationContext.getSharedPreferences("folio_local_covers", Context.MODE_PRIVATE)
+    }
+    private val _localCustomCovers = kotlinx.coroutines.flow.MutableStateFlow<Map<String, String>>(emptyMap())
+    val localCustomCoversFlow: Flow<Map<String, String>> = kotlinx.coroutines.flow.flow {
+        val loaded = withContext(Dispatchers.IO) { loadLocalCoversMap() }
+        _localCustomCovers.value = loaded
+        _localCustomCovers.collect { emit(it) }
+    }
 
     private fun loadLocalCoversMap(): Map<String, String> =
         localCoverPrefs.all.mapNotNull { (k, v) ->
@@ -47,13 +50,15 @@ class FolioRepository(private val context: Context) {
             editor.putString(noteId, path)
         }
         editor.apply()
-        _localCustomCovers.value = loadLocalCoversMap()
+        val next = _localCustomCovers.value.toMutableMap()
+        if (path.isNullOrBlank()) next.remove(noteId) else next[noteId] = path
+        _localCustomCovers.value = next
     }
 
-    val notesFlow: Flow<List<NoteEntity>> = noteDao.observeAllNotes()
+    val notesFlow: Flow<List<NoteEntity>> by lazy { noteDao.observeAllNotes() }
     val settingsFlow: Flow<FolioSettings> = settingsStore.settingsFlow
-    val focusSessionCountFlow: Flow<Int> = focusDao.observeSessionCount()
-    val focusTotalMinutesFlow: Flow<Int> = focusDao.observeTotalMinutes()
+    val focusSessionCountFlow: Flow<Int> by lazy { focusDao.observeSessionCount() }
+    val focusTotalMinutesFlow: Flow<Int> by lazy { focusDao.observeTotalMinutes() }
 
     suspend fun ensureSeeded() = withContext(Dispatchers.IO) {
         if (!settingsStore.isSeeded()) {
@@ -224,4 +229,11 @@ class FolioRepository(private val context: Context) {
     suspend fun updateSortOrder(order: SortOrder) = settingsStore.updateSortOrder(order)
     suspend fun updateFocusConfig(goalIdx: Int, minutes: Int) =
         settingsStore.updateFocusConfig(goalIdx, minutes)
+
+    suspend fun updateAiApiConfig(
+        useCustomKey: Boolean,
+        apiKey: String,
+        textModel: String,
+        imageModel: String
+    ) = settingsStore.updateAiApiConfig(useCustomKey, apiKey, textModel, imageModel)
 }

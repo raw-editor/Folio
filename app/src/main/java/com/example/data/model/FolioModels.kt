@@ -126,10 +126,17 @@ data class FolioSettings(
     val cardRoundness: Int = 28,
     val sortOrder: SortOrder = SortOrder.NEWEST,
     val focusGoalIdx: Int = 0,
-    val focusMinutes: Int = 15
+    val focusMinutes: Int = 15,
+    val aiUseCustomApiKey: Boolean = false,
+    val customGeminiApiKey: String = "",
+    val customTextModel: String = "gemini-2.5-flash",
+    val customImageModel: String = "gemini-2.5-flash-image"
 ) {
     val formattedNotifTime: String
         get() = "%d:%02d %s".format(Locale.US, notifHour, notifMin, notifAmPm)
+
+    val isUsingCustomApiKey: Boolean
+        get() = aiUseCustomApiKey && customGeminiApiKey.isNotBlank()
 }
 
 object FolioAssets {

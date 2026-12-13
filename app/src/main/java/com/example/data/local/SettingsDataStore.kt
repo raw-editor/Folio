@@ -42,6 +42,10 @@ class SettingsDataStore(private val context: Context) {
         val FOCUS_GOAL_IDX = intPreferencesKey("focus_goal_idx")
         val FOCUS_MINUTES = intPreferencesKey("focus_minutes")
         val SEEDED = booleanPreferencesKey("notes_seeded_v1")
+        val AI_USE_CUSTOM_KEY = booleanPreferencesKey("ai_use_custom_key")
+        val AI_CUSTOM_API_KEY = stringPreferencesKey("ai_custom_api_key")
+        val AI_CUSTOM_TEXT_MODEL = stringPreferencesKey("ai_custom_text_model")
+        val AI_CUSTOM_IMAGE_MODEL = stringPreferencesKey("ai_custom_image_model")
     }
 
     val settingsFlow: Flow<FolioSettings> = context.folioDataStore.data.map { p ->
@@ -66,7 +70,11 @@ class SettingsDataStore(private val context: Context) {
             cardRoundness = p[Keys.CARD_ROUNDNESS] ?: 28,
             sortOrder = if (p[Keys.SORT_ORDER] == SortOrder.AZ.key) SortOrder.AZ else SortOrder.NEWEST,
             focusGoalIdx = p[Keys.FOCUS_GOAL_IDX] ?: 0,
-            focusMinutes = p[Keys.FOCUS_MINUTES] ?: 15
+            focusMinutes = p[Keys.FOCUS_MINUTES] ?: 15,
+            aiUseCustomApiKey = p[Keys.AI_USE_CUSTOM_KEY] ?: false,
+            customGeminiApiKey = p[Keys.AI_CUSTOM_API_KEY] ?: "",
+            customTextModel = p[Keys.AI_CUSTOM_TEXT_MODEL]?.takeIf { it.isNotBlank() } ?: "gemini-2.5-flash",
+            customImageModel = p[Keys.AI_CUSTOM_IMAGE_MODEL]?.takeIf { it.isNotBlank() } ?: "gemini-2.5-flash-image"
         )
     }
 
@@ -142,6 +150,22 @@ class SettingsDataStore(private val context: Context) {
         context.folioDataStore.edit {
             it[Keys.FOCUS_GOAL_IDX] = goalIdx
             it[Keys.FOCUS_MINUTES] = minutes.coerceIn(1, 60)
+        }
+    }
+
+    suspend fun updateAiApiConfig(
+        useCustomKey: Boolean,
+        apiKey: String,
+        textModel: String,
+        imageModel: String
+    ) {
+        context.folioDataStore.edit { p ->
+            val cleanKey = apiKey.trim()
+            p[Keys.AI_USE_CUSTOM_KEY] = useCustomKey && cleanKey.isNotBlank()
+            if (cleanKey.isNotBlank()) p[Keys.AI_CUSTOM_API_KEY] = cleanKey
+            else p.remove(Keys.AI_CUSTOM_API_KEY)
+            p[Keys.AI_CUSTOM_TEXT_MODEL] = textModel.trim().ifBlank { "gemini-2.5-flash" }
+            p[Keys.AI_CUSTOM_IMAGE_MODEL] = imageModel.trim().ifBlank { "gemini-2.5-flash-image" }
         }
     }
 }
