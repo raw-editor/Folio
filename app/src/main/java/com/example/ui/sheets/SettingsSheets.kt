@@ -39,10 +39,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -80,8 +83,11 @@ import com.example.R
 import com.example.data.model.AiThemePreset
 import com.example.data.model.FolioAssets
 import com.example.data.model.FolioSettings
+import com.example.ui.AiThemeGenState
 import com.example.ui.components.LiquidGlassPill
 import com.example.ui.screens.ProfileAvatarCircle
+import com.example.ui.theme.FolioDanger
+import com.example.ui.theme.FolioDangerBg
 import com.example.ui.theme.LocalFolioTokens
 import com.example.ui.theme.parseHexColor
 import com.example.ui.theme.resolveFolioFontFamily
@@ -809,8 +815,10 @@ fun AppFontSheet(
 @Composable
 fun AiThemeSheet(
     settings: FolioSettings,
+    genState: AiThemeGenState,
     onDismiss: () -> Unit,
     onSelectPreset: (AiThemePreset) -> Unit,
+    onGenerateWithGemini: (moodPrompt: String, imageUri: Uri?) -> Unit,
     onApplyJson: (String) -> Boolean,
     onResetDefault: () -> Unit,
     onPromptCopied: () -> Unit
@@ -818,7 +826,17 @@ fun AiThemeSheet(
     val tokens = LocalFolioTokens.current
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var moodInput by remember { mutableStateOf("") }
     var jsonInput by remember { mutableStateOf("") }
+    val isGenerating = genState is AiThemeGenState.Loading
+
+    val photoThemePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null && !isGenerating) {
+            onGenerateWithGemini(moodInput.trim(), uri)
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -840,6 +858,142 @@ fun AiThemeSheet(
                 style = MaterialTheme.typography.headlineMedium,
                 color = tokens.textPrimary
             )
+
+            // Instant Gemini Palette Generator (Photo or Mood Prompt)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color(0xFF141419))
+                    .border(1.dp, tokens.accent.copy(alpha = 0.35f), RoundedCornerShape(22.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AutoAwesome,
+                        contentDescription = null,
+                        tint = tokens.accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "GENERATE LIVE WITH GEMINI",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.accent
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CircleShape)
+                        .background(tokens.glassFill)
+                        .border(1.dp, tokens.glassBorder, CircleShape)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    BasicTextField(
+                        value = moodInput,
+                        onValueChange = { moodInput = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = tokens.textPrimary),
+                        cursorBrush = SolidColor(tokens.accent),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("gemini_theme_mood_input"),
+                        decorationBox = { inner ->
+                            if (moodInput.isEmpty()) {
+                                Text(
+                                    text = "Describe a mood (e.g. Kyoto moss dusk)…",
+                                    color = tokens.textTertiary,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                            inner()
+                        }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LiquidGlassPill(
+                        onClick = {
+                            if (!isGenerating) {
+                                photoThemePicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                        },
+                        minHeight = 44.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("gemini_theme_photo_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PhotoLibrary,
+                            contentDescription = "Generate theme from photo",
+                            tint = tokens.accent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("From Photo", color = tokens.textPrimary, style = MaterialTheme.typography.labelMedium)
+                    }
+
+                    LiquidGlassPill(
+                        onClick = {
+                            if (!isGenerating) {
+                                val prompt = moodInput.trim().ifBlank { "Warm luxury editorial midnight palette" }
+                                onGenerateWithGemini(prompt, null)
+                            }
+                        },
+                        accentFill = true,
+                        minHeight = 44.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("gemini_theme_generate_btn")
+                    ) {
+                        if (isGenerating) {
+                            CircularProgressIndicator(
+                                color = tokens.onAccent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Generating…", color = tokens.onAccent, style = MaterialTheme.typography.labelMedium)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = null,
+                                tint = tokens.onAccent,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Generate", color = tokens.onAccent, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+
+                if (genState is AiThemeGenState.Error) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(FolioDangerBg)
+                            .border(1.dp, FolioDanger.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = genState.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = FolioDanger
+                        )
+                    }
+                }
+            }
 
             // 4 Preset Swatches
             Row(

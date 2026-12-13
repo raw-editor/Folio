@@ -58,6 +58,8 @@ fun FolioApp(
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
     val isExporting by viewModel.isExporting.collectAsStateWithLifecycle()
     val lastExport by viewModel.lastExport.collectAsStateWithLifecycle()
+    val aiEditorialState by viewModel.aiEditorialState.collectAsStateWithLifecycle()
+    val aiThemeGenState by viewModel.aiThemeGenState.collectAsStateWithLifecycle()
 
     FolioTheme(settings = dataState.settings) {
         val tokens = LocalFolioTokens.current
@@ -193,6 +195,7 @@ fun FolioApp(
                         relatedNotes = related,
                         isExporting = isExporting,
                         lastExport = lastExport,
+                        aiState = aiEditorialState,
                         onBack = viewModel::closeNote,
                         onUpdateContent = { t, b -> viewModel.updateNoteContent(note, t, b) },
                         onToggleChecklistLine = { idx -> viewModel.toggleChecklistLine(note, idx) },
@@ -205,6 +208,13 @@ fun FolioApp(
                         },
                         onExport = { theme, pt, fmt -> viewModel.exportNote(note, theme, pt, fmt) },
                         onShareLastExport = viewModel::shareLastExport,
+                        onRunAiAction = { label, instruction ->
+                            viewModel.runNoteAiAction(note, label, instruction)
+                        },
+                        onApplyAiText = { text, replace ->
+                            viewModel.applyAiOutputToNote(note, text, replace)
+                        },
+                        onDismissAiResult = viewModel::clearAiEditorialState,
                         onOpenRelated = { id -> viewModel.openNote(id) },
                         onNewNote = { viewModel.openSheet(ActiveSheet.NewNote) }
                     )
@@ -259,8 +269,10 @@ fun FolioApp(
                 )
                 ActiveSheet.AiTheme -> AiThemeSheet(
                     settings = dataState.settings,
+                    genState = aiThemeGenState,
                     onDismiss = viewModel::dismissSheet,
                     onSelectPreset = viewModel::selectAiThemePreset,
+                    onGenerateWithGemini = viewModel::generateAiThemeWithGemini,
                     onApplyJson = viewModel::applyJsonTheme,
                     onResetDefault = viewModel::resetThemeToDefault,
                     onPromptCopied = { viewModel.showToast("Prompt Copied ✓") }

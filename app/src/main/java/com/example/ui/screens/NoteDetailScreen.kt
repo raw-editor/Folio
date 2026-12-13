@@ -39,7 +39,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
@@ -84,6 +86,7 @@ import com.example.data.model.ExportTheme
 import com.example.data.model.FolioAssets
 import com.example.data.model.NoteEntity
 import com.example.platform.export.ExportResult
+import com.example.ui.AiEditorialState
 import com.example.ui.components.AmbientHeaderGlow
 import com.example.ui.components.LiquidGlassPill
 import com.example.ui.components.NoteCoverImage
@@ -99,6 +102,7 @@ fun NoteDetailScreen(
     relatedNotes: List<NoteEntity>,
     isExporting: Boolean,
     lastExport: ExportResult?,
+    aiState: AiEditorialState,
     onBack: () -> Unit,
     onUpdateContent: (String, String) -> Unit,
     onToggleChecklistLine: (Int) -> Unit,
@@ -109,6 +113,9 @@ fun NoteDetailScreen(
     onRequestDelete: () -> Unit,
     onExport: (ExportTheme, Int, ExportFormat) -> Unit,
     onShareLastExport: () -> Unit,
+    onRunAiAction: (label: String, instruction: String) -> Unit,
+    onApplyAiText: (text: String, replaceBody: Boolean) -> Unit,
+    onDismissAiResult: () -> Unit,
     onOpenRelated: (String) -> Unit,
     onNewNote: () -> Unit,
     modifier: Modifier = Modifier
@@ -118,6 +125,7 @@ fun NoteDetailScreen(
     val tokens = LocalFolioTokens.current
     var isEditing by remember(note.id) { mutableStateOf(false) }
     var showExportDrawer by remember(note.id) { mutableStateOf(false) }
+    var showAiDrawer by remember(note.id) { mutableStateOf(false) }
     var isExpandedRead by remember(note.id) { mutableStateOf(false) }
 
     var draftTitle by remember(note.id) { mutableStateOf(note.title) }
@@ -341,12 +349,38 @@ fun NoteDetailScreen(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         LiquidGlassPill(
+                            onClick = {
+                                showAiDrawer = !showAiDrawer
+                                if (showAiDrawer) showExportDrawer = false
+                            },
+                            accentFill = showAiDrawer,
+                            containerColor = if (showAiDrawer) tokens.accent else Color.Black.copy(alpha = 0.56f),
+                            borderColor = if (showAiDrawer) tokens.accent else tokens.accent.copy(alpha = 0.45f),
+                            minHeight = 38.dp,
+                            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 7.dp),
+                            modifier = Modifier.testTag("detail_gemini_toggle_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = "Gemini AI Studio",
+                                tint = if (showAiDrawer) tokens.onAccent else tokens.accent,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "AI",
+                                color = if (showAiDrawer) tokens.onAccent else tokens.accent,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+
+                        LiquidGlassPill(
                             onClick = { isEditing = !isEditing },
                             accentFill = isEditing,
                             containerColor = if (isEditing) tokens.accent else Color.Black.copy(alpha = 0.56f),
                             borderColor = if (isEditing) tokens.accent else Color.White.copy(alpha = 0.24f),
                             minHeight = 38.dp,
-                            contentPadding = PaddingValues(horizontal = 13.dp, vertical = 7.dp),
+                            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 7.dp),
                             modifier = Modifier.testTag("detail_edit_toggle_btn")
                         ) {
                             Icon(
@@ -355,7 +389,7 @@ fun NoteDetailScreen(
                                 tint = if (isEditing) tokens.onAccent else tokens.textPrimary,
                                 modifier = Modifier.size(14.dp)
                             )
-                            Spacer(modifier = Modifier.width(5.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = if (isEditing) stringResource(R.string.action_done) else stringResource(R.string.action_edit),
                                 color = if (isEditing) tokens.onAccent else tokens.textPrimary,
@@ -364,12 +398,15 @@ fun NoteDetailScreen(
                         }
 
                         LiquidGlassPill(
-                            onClick = { showExportDrawer = !showExportDrawer },
+                            onClick = {
+                                showExportDrawer = !showExportDrawer
+                                if (showExportDrawer) showAiDrawer = false
+                            },
                             accentFill = showExportDrawer,
                             containerColor = if (showExportDrawer) tokens.accent else Color.Black.copy(alpha = 0.56f),
                             borderColor = if (showExportDrawer) tokens.accent else Color.White.copy(alpha = 0.24f),
                             minHeight = 38.dp,
-                            contentPadding = PaddingValues(horizontal = 13.dp, vertical = 7.dp),
+                            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 7.dp),
                             modifier = Modifier.testTag("detail_export_toggle_btn")
                         ) {
                             Icon(
@@ -378,7 +415,7 @@ fun NoteDetailScreen(
                                 tint = if (showExportDrawer) tokens.onAccent else tokens.textPrimary,
                                 modifier = Modifier.size(14.dp)
                             )
-                            Spacer(modifier = Modifier.width(5.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = stringResource(R.string.action_export),
                                 color = if (showExportDrawer) tokens.onAccent else tokens.textPrimary,
@@ -387,6 +424,20 @@ fun NoteDetailScreen(
                         }
                     }
                 }
+            }
+
+            // Built-in Expandable Gemini Editorial Studio Drawer
+            AnimatedVisibility(
+                visible = showAiDrawer,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                InlineGeminiStudioCard(
+                    aiState = aiState,
+                    onRunAction = onRunAiAction,
+                    onApplyText = onApplyAiText,
+                    onDismissResult = onDismissAiResult
+                )
             }
 
             // Built-in Expandable Export Studio Drawer
@@ -970,6 +1021,287 @@ private fun RelatedNoteCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+@Composable
+private fun InlineGeminiStudioCard(
+    aiState: AiEditorialState,
+    onRunAction: (label: String, instruction: String) -> Unit,
+    onApplyText: (text: String, replaceBody: Boolean) -> Unit,
+    onDismissResult: () -> Unit
+) {
+    val tokens = LocalFolioTokens.current
+    var customPrompt by remember { mutableStateOf("") }
+    val isBusy = aiState is AiEditorialState.Loading || aiState is AiEditorialState.Streaming
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color(0xFF101014))
+            .border(1.dp, tokens.accent.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AutoAwesome,
+                    contentDescription = null,
+                    tint = tokens.accent,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = "GEMINI EDITORIAL STUDIO",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.accent
+                )
+            }
+            if (isBusy) {
+                CircularProgressIndicator(
+                    color = tokens.accent,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+
+        // Quick 1-Tap Editorial Action Pills
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            LiquidGlassPill(
+                onClick = {
+                    if (!isBusy) onRunAction(
+                        "Polish",
+                        "Rewrite and elevate this note with crisp editorial clarity while keeping the author's voice, checklist tasks, and key points intact."
+                    )
+                },
+                minHeight = 36.dp,
+                contentPadding = PaddingValues(horizontal = 13.dp, vertical = 7.dp),
+                modifier = Modifier.testTag("gemini_action_polish")
+            ) {
+                Text("Polish", color = tokens.textPrimary, style = MaterialTheme.typography.labelMedium)
+            }
+            LiquidGlassPill(
+                onClick = {
+                    if (!isBusy) onRunAction(
+                        "Summarize",
+                        "Summarize the core ideas of this note into 3 crisp bullet points starting with '• '."
+                    )
+                },
+                minHeight = 36.dp,
+                contentPadding = PaddingValues(horizontal = 13.dp, vertical = 7.dp),
+                modifier = Modifier.testTag("gemini_action_summarize")
+            ) {
+                Text("Summarize", color = tokens.textPrimary, style = MaterialTheme.typography.labelMedium)
+            }
+            LiquidGlassPill(
+                onClick = {
+                    if (!isBusy) onRunAction(
+                        "Action Tasks",
+                        "Extract concrete next-step action items from this note as FOLIO checklist lines starting with '[ ] '."
+                    )
+                },
+                minHeight = 36.dp,
+                contentPadding = PaddingValues(horizontal = 13.dp, vertical = 7.dp),
+                modifier = Modifier.testTag("gemini_action_tasks")
+            ) {
+                Text("Extract Tasks", color = tokens.textPrimary, style = MaterialTheme.typography.labelMedium)
+            }
+            LiquidGlassPill(
+                onClick = {
+                    if (!isBusy) onRunAction(
+                        "Continue",
+                        "Write one thoughtful continuation paragraph that naturally extends this note's ideas and tone."
+                    )
+                },
+                minHeight = 36.dp,
+                contentPadding = PaddingValues(horizontal = 13.dp, vertical = 7.dp),
+                modifier = Modifier.testTag("gemini_action_continue")
+            ) {
+                Text("Continue", color = tokens.textPrimary, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+
+        // Custom Prompt Pill Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(CircleShape)
+                .background(tokens.glassFill)
+                .border(1.dp, tokens.glassBorder, CircleShape)
+                .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            BasicTextField(
+                value = customPrompt,
+                onValueChange = { customPrompt = it },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = tokens.textPrimary),
+                cursorBrush = SolidColor(tokens.accent),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("gemini_custom_prompt_input"),
+                decorationBox = { inner ->
+                    if (customPrompt.isEmpty()) {
+                        Text(
+                            text = "Ask Gemini about this note…",
+                            color = tokens.textTertiary,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    inner()
+                }
+            )
+            LiquidGlassPill(
+                onClick = {
+                    val prompt = customPrompt.trim()
+                    if (prompt.isNotEmpty() && !isBusy) {
+                        onRunAction("Custom", prompt)
+                        customPrompt = ""
+                    }
+                },
+                accentFill = true,
+                minHeight = 36.dp,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                modifier = Modifier.testTag("gemini_custom_prompt_send")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Send,
+                    contentDescription = "Send prompt to Gemini",
+                    tint = tokens.onAccent,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+        }
+
+        // Live Streaming / Success / Error Output Box
+        when (aiState) {
+            AiEditorialState.Idle -> Unit
+            is AiEditorialState.Loading -> {
+                Text(
+                    text = "Gemini is working on ${aiState.label}…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = tokens.textSecondary
+                )
+            }
+            is AiEditorialState.Streaming -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(tokens.glassFill)
+                        .border(1.dp, tokens.glassBorder, RoundedCornerShape(18.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "${aiState.label.uppercase()} · STREAMING",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.accent
+                    )
+                    Text(
+                        text = aiState.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = tokens.textPrimary
+                    )
+                }
+            }
+            is AiEditorialState.Success -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(tokens.glassFill)
+                        .border(1.dp, tokens.accent.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = aiState.label.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.accent
+                    )
+                    Text(
+                        text = aiState.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = tokens.textPrimary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LiquidGlassPill(
+                            onClick = { onApplyText(aiState.text, false) },
+                            accentFill = true,
+                            minHeight = 40.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("gemini_append_btn")
+                        ) {
+                            Text("Append", color = tokens.onAccent, style = MaterialTheme.typography.labelMedium)
+                        }
+                        LiquidGlassPill(
+                            onClick = { onApplyText(aiState.text, true) },
+                            minHeight = 40.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("gemini_replace_btn")
+                        ) {
+                            Text("Replace", color = tokens.textPrimary, style = MaterialTheme.typography.labelMedium)
+                        }
+                        LiquidGlassPill(
+                            onClick = onDismissResult,
+                            minHeight = 40.dp,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                            modifier = Modifier.testTag("gemini_dismiss_btn")
+                        ) {
+                            Text("Clear", color = tokens.textTertiary, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+            is AiEditorialState.Error -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(FolioDangerBg)
+                        .border(1.dp, FolioDanger.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = aiState.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = FolioDanger,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    LiquidGlassPill(
+                        onClick = onDismissResult,
+                        minHeight = 32.dp,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text("Dismiss", color = tokens.textPrimary, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
         }
     }
 }
