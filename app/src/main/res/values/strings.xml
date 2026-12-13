@@ -1,0 +1,82 @@
+<resources>
+    <string name="app_name">Folio</string>
+    <string name="brand_editorial">FOLIO</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_focus">Focus</string>
+    <string name="nav_settings">Settings</string>
+    <string name="action_new_note">New note</string>
+
+    <!-- Home -->
+    <string name="tab_pinned">Pinned</string>
+    <string name="tab_all_notes">All Notes</string>
+    <string name="tab_latest">Latest</string>
+    <string name="action_open_note">Open Note</string>
+    <string name="empty_notes_title">NO NOTES HERE</string>
+    <string name="empty_notes_subtitle">Tap + to capture a new editorial note or switch filters above.</string>
+
+    <!-- Note Detail -->
+    <string name="action_back">Back</string>
+    <string name="action_pin">Pin</string>
+    <string name="action_pinned">Pinned</string>
+    <string name="action_cover">Cover</string>
+    <string name="action_edit">Edit</string>
+    <string name="action_done">Done</string>
+    <string name="action_export">Export</string>
+    <string name="action_read_more">Read More</string>
+    <string name="action_show_less">Show Less</string>
+    <string name="action_delete">Delete</string>
+    <string name="label_related_notes">Related Notes</string>
+    <string name="action_new_short">New</string>
+    <string name="label_export_studio">Export Studio</string>
+    <string name="action_download_file">Download File</string>
+    <string name="action_share_file">Share</string>
+    <string name="action_gallery_cover">Pick from Gallery</string>
+    <string name="hint_note_title">Note Title</string>
+    <string name="hint_note_body">Start writing your note…</string>
+
+    <!-- Focus -->
+    <string name="title_focus">Focus</string>
+    <string name="label_sessions">Sessions</string>
+    <string name="label_minutes">Minutes</string>
+    <string name="label_status">Status</string>
+    <string name="status_ready">Ready</string>
+    <string name="status_focusing">Focusing</string>
+    <string name="status_paused">Paused</string>
+    <string name="status_done">Done</string>
+    <string name="hint_hold_to_commit">Hold fingerprint to commit</string>
+    <string name="hint_tap_pause">Tap to pause</string>
+    <string name="hint_tap_resume">Tap to resume</string>
+    <string name="action_reset">Reset</string>
+    <string name="notif_focus_channel_name">Focus Timer</string>
+    <string name="notif_focus_channel_desc">Live countdown and completion alerts for Folio focus sessions.</string>
+    <string name="notif_reminder_channel_name">Daily Reminders</string>
+    <string name="notif_reminder_channel_desc">Scheduled daily focus and writing reminders from Folio.</string>
+
+    <!-- Settings -->
+    <string name="title_settings">Settings</string>
+    <string name="section_profile">Profile</string>
+    <string name="setting_custom_notification">Custom Notification</string>
+    <string name="setting_app_font">App Font</string>
+    <string name="setting_ai_theme">AI Colour Theme</string>
+    <string name="section_preferences">Preferences</string>
+    <string name="pref_animation_speed">Animation Speed</string>
+    <string name="pref_note_spacing">Note Spacing</string>
+    <string name="pref_card_roundness">Card Roundness</string>
+    <string name="pref_sort_notes">Sort Notes</string>
+    <string name="sort_newest">Newest</string>
+    <string name="sort_az">A–Z</string>
+    <string name="action_reset_demo_notes">Reset Demo Notes</string>
+    <string name="action_upload_gallery">Upload from Gallery</string>
+    <string name="action_turn_off">Turn off</string>
+    <string name="action_enable_schedule">Enable &amp; Schedule</string>
+    <string name="action_copy_prompt">Copy prompt</string>
+    <string name="action_apply_json_theme">Apply JSON Theme</string>
+    <string name="action_upload_font">Import .ttf / .otf Font</string>
+    <string name="action_create_note">Create Note</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_confirm_delete">Delete Note</string>
+    <string name="hint_search_notes">Search notes, categories, quotes…</string>
+</resources>

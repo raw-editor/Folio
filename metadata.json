@@ -1,0 +1,6 @@
+{
+  "name": "Folio",
+  "description": "Dark editorial notes and focus workspace with 3D perspective card deck, native exports, focus timer, and daily reminders.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
