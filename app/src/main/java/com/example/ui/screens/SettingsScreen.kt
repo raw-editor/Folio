@@ -24,6 +24,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Restore
@@ -67,6 +69,8 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     settings: FolioSettings,
     glowColor: Color,
+    accountEmail: String?,
+    onSignOut: () -> Unit,
     onOpenProfile: () -> Unit,
     onOpenNotification: () -> Unit,
     onOpenFont: () -> Unit,
@@ -141,6 +145,67 @@ fun SettingsScreen(
                     contentDescription = "Edit profile",
                     tint = tokens.textTertiary
                 )
+            }
+
+            // Firebase Cloud Sync & Google Account Card
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(tokens.cardRoundness))
+                    .background(tokens.glassFill)
+                    .border(1.dp, tokens.accent.copy(alpha = 0.28f), RoundedCornerShape(tokens.cardRoundness))
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .testTag("settings_cloud_account_card"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(tokens.accent.copy(alpha = 0.16f))
+                        .border(1.dp, tokens.accent.copy(alpha = 0.4f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CloudDone,
+                        contentDescription = "Cloud sync active",
+                        tint = tokens.accent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Cloud Sync Active",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = tokens.textPrimary
+                    )
+                    Text(
+                        text = accountEmail ?: "Signed in with Google",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.textTertiary,
+                        maxLines = 1
+                    )
+                }
+                LiquidGlassPill(
+                    onClick = onSignOut,
+                    minHeight = 40.dp,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag("settings_sign_out_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Logout,
+                        contentDescription = "Sign out",
+                        tint = tokens.accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Sign Out",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = tokens.textPrimary
+                    )
+                }
             }
 
             // Customization Group Card

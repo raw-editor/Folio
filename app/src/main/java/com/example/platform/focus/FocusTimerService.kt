@@ -21,9 +21,12 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.firebase.FirestoreFolioRepository
 import com.example.data.local.FolioDatabase
 import com.example.data.model.FocusSessionEntity
 import com.example.data.model.FocusStatus
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -145,6 +148,16 @@ class FocusTimerService : Service() {
                     completedAt = System.currentTimeMillis()
                 )
             )
+        }
+
+        // Sync completed session to Firestore when signed in with Google
+        if (!Firebase.auth.currentUser?.uid.isNullOrBlank()) {
+            runCatching {
+                FirestoreFolioRepository(applicationContext).recordFocusSession(
+                    goalActivity = finished.goalActivity,
+                    durationMinutes = finished.targetMinutes
+                )
+            }
         }
 
         triggerCompletionHaptics()

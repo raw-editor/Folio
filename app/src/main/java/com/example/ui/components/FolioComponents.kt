@@ -2,16 +2,14 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,7 +34,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Home
@@ -58,15 +55,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -75,7 +73,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Scale
 import com.example.R
 import com.example.data.model.DockTab
 import com.example.data.model.FolioAssets
@@ -83,6 +83,9 @@ import com.example.data.model.NoteEntity
 import com.example.ui.theme.LocalFolioTokens
 import java.io.File
 
+/**
+ * Low-overhead GPU ambient header glow drawn in the draw phase without triggering layout/recomposition.
+ */
 @Composable
 fun AmbientHeaderGlow(
     glowColor: Color,
@@ -92,7 +95,7 @@ fun AmbientHeaderGlow(
     val tokens = LocalFolioTokens.current
     val animatedColor by animateColorAsState(
         targetValue = glowColor,
-        animationSpec = tween(durationMillis = tokens.durationMs(520)),
+        animationSpec = tween(durationMillis = tokens.durationMs(460)),
         label = "ambient_glow_color"
     )
 
@@ -100,47 +103,59 @@ fun AmbientHeaderGlow(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
-            .background(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        animatedColor.copy(alpha = 0.50f),
-                        animatedColor.copy(alpha = 0.18f),
-                        Color.Transparent
-                    ),
-                    center = Offset(540f, 0f),
-                    radius = 900f
+            .drawBehind {
+                val radius = (size.width * 0.88f).coerceAtLeast(1f)
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            animatedColor.copy(alpha = 0.50f),
+                            animatedColor.copy(alpha = 0.16f),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.5f, 0f),
+                        radius = radius
+                    )
                 )
-            )
+            }
     )
 }
 
+/**
+ * Memory-optimized image loader using RGB_565 + bounded decoding size for lag-free scrolling on low-RAM Android 9+ devices.
+ */
 @Composable
 fun NoteCoverImage(
     note: NoteEntity,
     contentDescription: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    targetWidthPx: Int = 820,
+    targetHeightPx: Int = 1080
 ) {
+    val context = LocalContext.current
     val customPath = note.customCoverPath
-    val customFile = remember(customPath) { customPath?.let { File(it) }?.takeIf { it.exists() } }
-    if (customFile != null) {
-        AsyncImage(
-            model = ImageRequest.Builder(LocalContext.current)
-                .data(customFile)
-                .crossfade(true)
-                .build(),
-            contentDescription = contentDescription,
-            contentScale = ContentScale.Crop,
-            modifier = modifier
-        )
-    } else {
-        val cover = remember(note.coverId) { FolioAssets.coverById(note.coverId) }
-        Image(
-            painter = painterResource(id = cover.drawableRes),
-            contentDescription = contentDescription,
-            contentScale = ContentScale.Crop,
-            modifier = modifier
-        )
+    val dataSource: Any = remember(customPath, note.coverId) {
+        val f = customPath?.let { File(it) }?.takeIf { it.exists() }
+        f ?: FolioAssets.coverById(note.coverId).drawableRes
     }
+
+    val request = remember(dataSource, targetWidthPx, targetHeightPx) {
+        ImageRequest.Builder(context)
+            .data(dataSource)
+            .size(targetWidthPx, targetHeightPx)
+            .scale(Scale.FILL)
+            .allowRgb565(true)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .crossfade(220)
+            .build()
+    }
+
+    AsyncImage(
+        model = request,
+        contentDescription = contentDescription,
+        contentScale = ContentScale.Crop,
+        modifier = modifier
+    )
 }
 
 @Composable
@@ -165,13 +180,15 @@ fun LiquidGlassPill(
         else -> tokens.glassBorder
     }
 
-    val clickableModifier = if (onClick != null) {
-        Modifier.clickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = ripple(bounded = true, color = Color.White),
-            role = Role.Button,
-            onClick = onClick
-        )
+    val interactiveModifier = if (onClick != null) {
+        Modifier
+            .iosSpringPress(pressedScale = 0.94f)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = ripple(bounded = true, color = Color.White),
+                role = Role.Button,
+                onClick = onClick
+            )
     } else {
         Modifier
     }
@@ -182,7 +199,7 @@ fun LiquidGlassPill(
             .clip(CircleShape)
             .background(bg)
             .border(BorderStroke(1.dp, stroke), CircleShape)
-            .then(clickableModifier)
+            .then(interactiveModifier)
             .padding(contentPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
@@ -206,7 +223,7 @@ fun FloatingLiquidGlassDock(
         visible = visible,
         enter = slideInVertically(
             initialOffsetY = { it },
-            animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.82f)
+            animationSpec = FolioSprings.iosFluid(tokens.animSpeed)
         ) + fadeIn(tween(tokens.durationMs(220))),
         exit = slideOutVertically(
             targetOffsetY = { it },
@@ -227,9 +244,9 @@ fun FloatingLiquidGlassDock(
                 modifier = Modifier
                     .weight(1f)
                     .height(64.dp)
-                    .shadow(20.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+                    .shadow(14.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
                     .clip(CircleShape)
-                    .background(Color(0xE8121216))
+                    .background(Color(0xEB111115))
                     .border(
                         width = 1.dp,
                         brush = Brush.verticalGradient(
@@ -245,7 +262,7 @@ fun FloatingLiquidGlassDock(
                 val columnWidth = maxWidth / 4f
                 val gliderOffset by animateDpAsState(
                     targetValue = columnWidth * visualIndex,
-                    animationSpec = spring(stiffness = 380f, dampingRatio = 0.78f),
+                    animationSpec = FolioSprings.iosSnappy(tokens.animSpeed),
                     label = "dock_glider_offset"
                 )
 
@@ -299,15 +316,16 @@ fun FloatingLiquidGlassDock(
                 }
             }
 
-            // Detached 58dp Circular Warm Cream '+' Button
+            // Detached 58dp Circular Warm Cream '+' Button with iOS spring press
             Surface(
                 onClick = onNewNoteClick,
                 shape = CircleShape,
                 color = tokens.accent,
                 contentColor = tokens.onAccent,
-                shadowElevation = 14.dp,
+                shadowElevation = 10.dp,
                 modifier = Modifier
                     .size(58.dp)
+                    .iosSpringPress(pressedScale = 0.89f)
                     .testTag("dock_new_note_button")
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -335,14 +353,20 @@ private fun DockTabItem(
     val tokens = LocalFolioTokens.current
     val contentColor by animateColorAsState(
         targetValue = if (selected) tokens.onAccent else tokens.textSecondary,
-        animationSpec = tween(180),
+        animationSpec = tween(160),
         label = "dock_item_color"
+    )
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.10f else 1.0f,
+        animationSpec = FolioSprings.iosBouncy(tokens.animSpeed),
+        label = "dock_icon_scale"
     )
 
     Column(
         modifier = modifier
             .fillMaxHeight()
             .clip(CircleShape)
+            .iosSpringPress(pressedScale = 0.92f)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -357,7 +381,12 @@ private fun DockTabItem(
             imageVector = if (selected) selectedIcon else unselectedIcon,
             contentDescription = label,
             tint = contentColor,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier
+                .size(20.dp)
+                .graphicsLayer {
+                    scaleX = iconScale
+                    scaleY = iconScale
+                }
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
@@ -381,7 +410,7 @@ fun DynamicIslandToast(
         visible = message != null,
         enter = slideInVertically(
             initialOffsetY = { -it },
-            animationSpec = spring(stiffness = 420f, dampingRatio = 0.72f)
+            animationSpec = FolioSprings.iosBouncy(tokens.animSpeed)
         ) + fadeIn(tween(180)),
         exit = slideOutVertically(
             targetOffsetY = { -it },
@@ -393,9 +422,9 @@ fun DynamicIslandToast(
     ) {
         Row(
             modifier = Modifier
-                .shadow(16.dp, CircleShape)
+                .shadow(12.dp, CircleShape)
                 .clip(CircleShape)
-                .background(Color(0xF0141418))
+                .background(Color(0xF2141418))
                 .border(1.dp, tokens.accent.copy(alpha = 0.35f), CircleShape)
                 .padding(horizontal = 18.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,

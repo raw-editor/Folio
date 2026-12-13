@@ -1,0 +1,178 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HARDENED HELPERS ---
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidHexColor(hex) {
+      return hex is string && hex.size() >= 7 && hex.size() <= 9 && hex.matches('^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'username', 'avatar', 'themeName', 'themeAccentHex',
+               'themeBgHex', 'fontKey', 'fontLabel', 'sortOrder', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'username', 'avatar', 'themeName', 'themeAccentHex',
+               'themeBgHex', 'fontKey', 'fontLabel', 'sortOrder', 'createdAt', 'updatedAt'
+             ]) &&
+             data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+             data.username is string && data.username.size() >= 1 && data.username.size() <= 40 &&
+             data.avatar is string && data.avatar.size() >= 1 && data.avatar.size() <= 60 &&
+             data.themeName is string && data.themeName.size() >= 1 && data.themeName.size() <= 40 &&
+             isValidHexColor(data.themeAccentHex) &&
+             isValidHexColor(data.themeBgHex) &&
+             data.fontKey is string && data.fontKey.size() >= 1 && data.fontKey.size() <= 30 &&
+             data.fontLabel is string && data.fontLabel.size() >= 1 && data.fontLabel.size() <= 40 &&
+             data.sortOrder is string && data.sortOrder in ['newest', 'az'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidNote(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'title', 'dateLabel', 'fullDate', 'category',
+               'pinned', 'coverId', 'body', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'title', 'dateLabel', 'fullDate', 'category',
+               'pinned', 'coverId', 'body', 'createdAt', 'updatedAt'
+             ]) &&
+             data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.dateLabel is string && data.dateLabel.size() >= 1 && data.dateLabel.size() <= 32 &&
+             data.fullDate is string && data.fullDate.size() >= 1 && data.fullDate.size() <= 48 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.pinned is bool &&
+             data.coverId is string && data.coverId.size() >= 1 && data.coverId.size() <= 40 &&
+             data.body is string && data.body.size() <= 20000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFocusSession(data, userId) {
+      return data.keys().hasAll(['userId', 'goalActivity', 'durationMinutes', 'createdAt']) &&
+             data.keys().hasOnly(['userId', 'goalActivity', 'durationMinutes', 'createdAt']) &&
+             data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+             data.goalActivity is string && data.goalActivity.size() >= 1 && data.goalActivity.size() <= 40 &&
+             data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 180 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    // --- COLLECTION RULES ---
+
+    match /users/{userId} {
+      // Strictly owner-only get; no list to prevent user enumeration
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming(), userId);
+
+      // Action-based updates preserving immutable userId and createdAt
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action: Profile edit
+                         incoming().diff(existing()).affectedKeys().hasOnly(['username', 'avatar', 'updatedAt']) ||
+                         // Action: Theme update
+                         incoming().diff(existing()).affectedKeys().hasOnly(['themeName', 'themeAccentHex', 'themeBgHex', 'updatedAt']) ||
+                         // Action: Font update
+                         incoming().diff(existing()).affectedKeys().hasOnly(['fontKey', 'fontLabel', 'updatedAt']) ||
+                         // Action: Sort order update
+                         incoming().diff(existing()).affectedKeys().hasOnly(['sortOrder', 'updatedAt']) ||
+                         // Action: Full preferences sync
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'username', 'avatar', 'themeName', 'themeAccentHex',
+                           'themeBgHex', 'fontKey', 'fontLabel', 'sortOrder', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // User-scoped editorial notes subcollection
+      match /notes/{noteId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(noteId);
+        // User-scoped subcollection isolated by {userId} path wildcard
+        allow list: if isOwner(userId) && isValidId(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(noteId) &&
+                         isValidNote(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(noteId) &&
+                         isValidNote(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt && (
+                           // Action: Content edit (title/body)
+                           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'updatedAt']) ||
+                           // Action: Metadata toggle (pin/category/cover)
+                           incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['category', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['coverId', 'updatedAt']) ||
+                           // Action: Full mutable fields edit
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'title', 'dateLabel', 'fullDate', 'category',
+                             'pinned', 'coverId', 'body', 'updatedAt'
+                           ])
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(noteId);
+      }
+
+      // User-scoped immutable focus sessions history subcollection
+      match /focus_sessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(sessionId);
+        allow list: if isOwner(userId) && isValidId(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(sessionId) &&
+                         isValidFocusSession(incoming(), userId);
+
+        // Completed focus records are immutable
+        allow update: if false;
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(sessionId);
+      }
+    }
+  }
+}

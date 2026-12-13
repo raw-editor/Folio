@@ -1,0 +1,176 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Per-user editorial profile and synced theme/font preferences in FOLIO. Excludes PII such as email.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID matching the document ID."
+        },
+        "username": {
+          "type": "string",
+          "description": "Display handle chosen by the user (1-40 chars)."
+        },
+        "avatar": {
+          "type": "string",
+          "description": "Selected emoji or bundled cover avatar key (1-60 chars)."
+        },
+        "themeName": {
+          "type": "string",
+          "description": "Active editorial theme name (1-40 chars)."
+        },
+        "themeAccentHex": {
+          "type": "string",
+          "description": "Accent hex color string (#RRGGBB or #RRGGBBAA)."
+        },
+        "themeBgHex": {
+          "type": "string",
+          "description": "Canvas background hex color string (#RRGGBB or #RRGGBBAA)."
+        },
+        "fontKey": {
+          "type": "string",
+          "description": "Selected typography preset key (1-30 chars)."
+        },
+        "fontLabel": {
+          "type": "string",
+          "description": "Human-readable typography label (1-40 chars)."
+        },
+        "sortOrder": {
+          "type": "string",
+          "enum": ["newest", "az"],
+          "description": "Deck sort order preference."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created (clients MUST submit FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update (clients MUST submit FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "username",
+        "avatar",
+        "themeName",
+        "themeAccentHex",
+        "themeBgHex",
+        "fontKey",
+        "fontLabel",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FolioNote": {
+      "title": "FolioNote",
+      "description": "User-authored editorial note synced across devices.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID matching the parent /users/{userId} wildcard."
+        },
+        "title": {
+          "type": "string",
+          "description": "Editorial note title (1-160 chars)."
+        },
+        "dateLabel": {
+          "type": "string",
+          "description": "Short display date label e.g. '12 DEC' (1-32 chars)."
+        },
+        "fullDate": {
+          "type": "string",
+          "description": "Full display date string e.g. '12 Dec 2026' (1-48 chars)."
+        },
+        "category": {
+          "type": "string",
+          "description": "Editorial category tag (1-40 chars)."
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether the note is pinned to the Pinned deck tab."
+        },
+        "coverId": {
+          "type": "string",
+          "description": "Bundled cover artwork identifier (1-40 chars)."
+        },
+        "body": {
+          "type": "string",
+          "description": "Markdown/checklist editorial body text (0-20000 chars)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when note was created (clients MUST submit FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last note edit (clients MUST submit FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "dateLabel",
+        "fullDate",
+        "category",
+        "pinned",
+        "coverId",
+        "body",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FocusSession": {
+      "title": "FocusSession",
+      "description": "Immutable completed deep-focus timer session record.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID matching the parent /users/{userId} wildcard."
+        },
+        "goalActivity": {
+          "type": "string",
+          "description": "Focus goal activity name (1-40 chars)."
+        },
+        "durationMinutes": {
+          "type": "integer",
+          "description": "Completed focus session duration in minutes (1-180)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when session completed (clients MUST submit FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "goalActivity",
+        "durationMinutes",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user's private profile and synced editorial appearance settings."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/FolioNote" },
+      "description": "Authenticated user's private synced editorial notes."
+    },
+    "/users/{userId}/focus_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/FocusSession" },
+      "description": "Authenticated user's immutable completed focus session history."
+    }
+  }
+}

@@ -26,6 +26,30 @@ class FolioRepository(private val context: Context) {
     private val focusDao = db.focusSessionDao()
     val settingsStore = SettingsDataStore(context)
 
+    private val localCoverPrefs = context.applicationContext
+        .getSharedPreferences("folio_local_covers", Context.MODE_PRIVATE)
+    private val _localCustomCovers = kotlinx.coroutines.flow.MutableStateFlow<Map<String, String>>(
+        loadLocalCoversMap()
+    )
+    val localCustomCoversFlow: Flow<Map<String, String>> = _localCustomCovers
+
+    private fun loadLocalCoversMap(): Map<String, String> =
+        localCoverPrefs.all.mapNotNull { (k, v) ->
+            val path = v as? String
+            if (!path.isNullOrBlank()) k to path else null
+        }.toMap()
+
+    fun setLocalCustomCoverPath(noteId: String, path: String?) {
+        val editor = localCoverPrefs.edit()
+        if (path.isNullOrBlank()) {
+            editor.remove(noteId)
+        } else {
+            editor.putString(noteId, path)
+        }
+        editor.apply()
+        _localCustomCovers.value = loadLocalCoversMap()
+    }
+
     val notesFlow: Flow<List<NoteEntity>> = noteDao.observeAllNotes()
     val settingsFlow: Flow<FolioSettings> = settingsStore.settingsFlow
     val focusSessionCountFlow: Flow<Int> = focusDao.observeSessionCount()
@@ -133,6 +157,24 @@ class FolioRepository(private val context: Context) {
             target.absolutePath
         }.getOrNull()
     }
+
+    suspend fun saveGeneratedCoverBitmap(bitmap: Bitmap, noteId: String): String? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val maxDim = 1280
+                val scale = min(1f, maxDim.toFloat() / maxOf(bitmap.width, bitmap.height))
+                val outW = (bitmap.width * scale).toInt().coerceAtLeast(1)
+                val outH = (bitmap.height * scale).toInt().coerceAtLeast(1)
+                val scaled = if (scale < 1f) Bitmap.createScaledBitmap(bitmap, outW, outH, true) else bitmap
+                val dir = File(context.filesDir, "covers").apply { mkdirs() }
+                val target = File(dir, "ai_poster_${noteId}_${System.currentTimeMillis()}.jpg")
+                FileOutputStream(target).use { out ->
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                }
+                if (scaled !== bitmap) scaled.recycle()
+                target.absolutePath
+            }.getOrNull()
+        }
 
     suspend fun saveCustomFont(uri: Uri): Pair<String, String>? = withContext(Dispatchers.IO) {
         runCatching {

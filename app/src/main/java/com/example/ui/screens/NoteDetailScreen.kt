@@ -7,7 +7,13 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -85,7 +91,9 @@ import com.example.data.model.ExportFormat
 import com.example.data.model.ExportTheme
 import com.example.data.model.FolioAssets
 import com.example.data.model.NoteEntity
+import com.example.platform.ai.PosterArtStyle
 import com.example.platform.export.ExportResult
+import com.example.ui.AiCoverGenState
 import com.example.ui.AiEditorialState
 import com.example.ui.components.AmbientHeaderGlow
 import com.example.ui.components.LiquidGlassPill
@@ -103,6 +111,7 @@ fun NoteDetailScreen(
     isExporting: Boolean,
     lastExport: ExportResult?,
     aiState: AiEditorialState,
+    aiCoverState: AiCoverGenState,
     onBack: () -> Unit,
     onUpdateContent: (String, String) -> Unit,
     onToggleChecklistLine: (Int) -> Unit,
@@ -110,6 +119,8 @@ fun NoteDetailScreen(
     onCycleCategory: () -> Unit,
     onCycleCover: () -> Unit,
     onPickCustomCover: (Uri) -> Unit,
+    onGeneratePosterCover: (PosterArtStyle, String) -> Unit,
+    onClearAiCoverError: () -> Unit,
     onRequestDelete: () -> Unit,
     onExport: (ExportTheme, Int, ExportFormat) -> Unit,
     onShareLastExport: () -> Unit,
@@ -126,6 +137,7 @@ fun NoteDetailScreen(
     var isEditing by remember(note.id) { mutableStateOf(false) }
     var showExportDrawer by remember(note.id) { mutableStateOf(false) }
     var showAiDrawer by remember(note.id) { mutableStateOf(false) }
+    var showPosterDrawer by remember(note.id) { mutableStateOf(false) }
     var isExpandedRead by remember(note.id) { mutableStateOf(false) }
 
     var draftTitle by remember(note.id) { mutableStateOf(note.title) }
@@ -267,18 +279,23 @@ fun NoteDetailScreen(
                 }
             }
 
-            // Hero Cover Card with Bottom Overlay Pills
+            // Hero Cover Card with Bottom Overlay Pills & AI Poster Loading Shimmer
+            val isGeneratingCover = aiCoverState is AiCoverGenState.Loading && aiCoverState.noteId == note.id
             val heroShape = RoundedCornerShape(tokens.cardRoundness)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(220.dp)
+                    .height(248.dp)
                     .graphicsLayer {
                         alpha = heroReveal.value
                         translationY = (1f - heroReveal.value) * 32f
                     }
                     .clip(heroShape)
-                    .border(1.dp, tokens.glassBorder, heroShape)
+                    .border(
+                        width = 1.dp,
+                        color = if (isGeneratingCover) tokens.accent.copy(alpha = 0.65f) else tokens.glassBorder,
+                        shape = heroShape
+                    )
             ) {
                 NoteCoverImage(
                     note = note,
@@ -290,10 +307,84 @@ fun NoteDetailScreen(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.76f))
                             )
                         )
                 )
+
+                // Shimmer overlay while Gemini is synthesizing the 3:4 cinematic poster
+                if (isGeneratingCover) {
+                    val shimmerTransition = rememberInfiniteTransition(label = "poster_shimmer")
+                    val shimmerAlpha by shimmerTransition.animateFloat(
+                        initialValue = 0.35f,
+                        targetValue = 0.78f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(950, easing = FastOutSlowInEasing),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "poster_shimmer_alpha"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = shimmerAlpha)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = tokens.accent,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Text(
+                                text = "DESIGNING CINEMATIC POSTER…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.accent
+                            )
+                            Text(
+                                text = "Gemini AI Studio (30–60s)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = tokens.textSecondary
+                            )
+                        }
+                    }
+                }
+
+                // Top-Right AI Poster Trigger Pill on Cover
+                LiquidGlassPill(
+                    onClick = {
+                        showPosterDrawer = !showPosterDrawer
+                        if (showPosterDrawer) {
+                            showAiDrawer = false
+                            showExportDrawer = false
+                        }
+                    },
+                    accentFill = showPosterDrawer,
+                    containerColor = if (showPosterDrawer) tokens.accent else Color.Black.copy(alpha = 0.56f),
+                    borderColor = if (showPosterDrawer) tokens.accent else tokens.accent.copy(alpha = 0.55f),
+                    minHeight = 36.dp,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                        .testTag("detail_ai_poster_toggle_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AutoAwesome,
+                        contentDescription = "Generate AI Poster Cover",
+                        tint = if (showPosterDrawer) tokens.onAccent else tokens.accent,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "AI Poster",
+                        color = if (showPosterDrawer) tokens.onAccent else tokens.accent,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
 
                 Row(
                     modifier = Modifier
@@ -309,7 +400,7 @@ fun NoteDetailScreen(
                             containerColor = Color.Black.copy(alpha = 0.56f),
                             borderColor = Color.White.copy(alpha = 0.24f),
                             minHeight = 38.dp,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 7.dp),
                             modifier = Modifier.testTag("detail_cycle_cover_btn")
                         ) {
                             Icon(
@@ -318,7 +409,7 @@ fun NoteDetailScreen(
                                 tint = tokens.textPrimary,
                                 modifier = Modifier.size(14.dp)
                             )
-                            Spacer(modifier = Modifier.width(5.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = stringResource(R.string.action_cover),
                                 color = tokens.textPrimary,
@@ -351,7 +442,10 @@ fun NoteDetailScreen(
                         LiquidGlassPill(
                             onClick = {
                                 showAiDrawer = !showAiDrawer
-                                if (showAiDrawer) showExportDrawer = false
+                                if (showAiDrawer) {
+                                    showExportDrawer = false
+                                    showPosterDrawer = false
+                                }
                             },
                             accentFill = showAiDrawer,
                             containerColor = if (showAiDrawer) tokens.accent else Color.Black.copy(alpha = 0.56f),
@@ -400,7 +494,10 @@ fun NoteDetailScreen(
                         LiquidGlassPill(
                             onClick = {
                                 showExportDrawer = !showExportDrawer
-                                if (showExportDrawer) showAiDrawer = false
+                                if (showExportDrawer) {
+                                    showAiDrawer = false
+                                    showPosterDrawer = false
+                                }
                             },
                             accentFill = showExportDrawer,
                             containerColor = if (showExportDrawer) tokens.accent else Color.Black.copy(alpha = 0.56f),
@@ -424,6 +521,20 @@ fun NoteDetailScreen(
                         }
                     }
                 }
+            }
+
+            // Built-in Expandable AI Cinematic Poster Cover Studio
+            AnimatedVisibility(
+                visible = showPosterDrawer,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                InlineAiPosterStudioCard(
+                    noteId = note.id,
+                    coverState = aiCoverState,
+                    onGenerate = onGeneratePosterCover,
+                    onClearError = onClearAiCoverError
+                )
             }
 
             // Built-in Expandable Gemini Editorial Studio Drawer
@@ -1300,6 +1411,184 @@ private fun InlineGeminiStudioCard(
                     ) {
                         Text("Dismiss", color = tokens.textPrimary, style = MaterialTheme.typography.labelSmall)
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineAiPosterStudioCard(
+    noteId: String,
+    coverState: AiCoverGenState,
+    onGenerate: (PosterArtStyle, String) -> Unit,
+    onClearError: () -> Unit
+) {
+    val tokens = LocalFolioTokens.current
+    var selectedStyle by remember(noteId) { mutableStateOf(PosterArtStyle.CINEMATIC_EDITORIAL) }
+    var customDirection by remember(noteId) { mutableStateOf("") }
+    val isLoading = coverState is AiCoverGenState.Loading && coverState.noteId == noteId
+    val errorMsg = (coverState as? AiCoverGenState.Error)?.takeIf { it.noteId == noteId }?.message
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color(0xFF101014))
+            .border(1.dp, tokens.accent.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AutoAwesome,
+                    contentDescription = null,
+                    tint = tokens.accent,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = "AI CINEMATIC POSTER COVER",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.accent
+                )
+            }
+            Text(
+                text = "3:4 Studio Art",
+                style = MaterialTheme.typography.labelMedium,
+                color = tokens.textTertiary
+            )
+        }
+
+        // 4 Reference-Inspired Art Direction Pills
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            PosterArtStyle.entries.forEach { style ->
+                val active = style == selectedStyle
+                LiquidGlassPill(
+                    onClick = { if (!isLoading) selectedStyle = style },
+                    accentFill = active,
+                    minHeight = 36.dp,
+                    contentPadding = PaddingValues(horizontal = 13.dp, vertical = 7.dp),
+                    modifier = Modifier.testTag("poster_style_${style.id}")
+                ) {
+                    Text(
+                        text = style.label,
+                        color = if (active) tokens.onAccent else tokens.textSecondary,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+        }
+
+        // Optional Custom Art Direction Pill Input
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(CircleShape)
+                .background(tokens.glassFill)
+                .border(1.dp, tokens.glassBorder, CircleShape)
+                .padding(horizontal = 16.dp, vertical = 11.dp)
+        ) {
+            BasicTextField(
+                value = customDirection,
+                onValueChange = { customDirection = it },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = tokens.textPrimary),
+                cursorBrush = SolidColor(tokens.accent),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("poster_custom_direction_input"),
+                decorationBox = { inner ->
+                    if (customDirection.isEmpty()) {
+                        Text(
+                            text = "Optional vibe (e.g. antique hourglass, surreal marble)…",
+                            color = tokens.textTertiary,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    inner()
+                }
+            )
+        }
+
+        // Generate Poster CTA Pill
+        LiquidGlassPill(
+            onClick = {
+                if (!isLoading) {
+                    onGenerate(selectedStyle, customDirection)
+                }
+            },
+            accentFill = true,
+            minHeight = 48.dp,
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("poster_generate_cta")
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    color = tokens.onAccent,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Crafting ${selectedStyle.label} Poster…",
+                    color = tokens.onAccent,
+                    style = MaterialTheme.typography.labelLarge
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.AutoAwesome,
+                    contentDescription = null,
+                    tint = tokens.onAccent,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Generate Cinematic Poster  |  ${selectedStyle.label}",
+                    color = tokens.onAccent,
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+        }
+
+        if (errorMsg != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(FolioDangerBg)
+                    .border(1.dp, FolioDanger.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = errorMsg,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = FolioDanger,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                LiquidGlassPill(
+                    onClick = onClearError,
+                    minHeight = 32.dp,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text("Dismiss", color = tokens.textPrimary, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }

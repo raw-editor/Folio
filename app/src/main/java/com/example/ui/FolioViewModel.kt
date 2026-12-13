@@ -1,11 +1,14 @@
 package com.example.ui
 
-import android.app.Application
+import android.content.Context
 import android.net.Uri
 import android.util.Log
 import androidx.compose.ui.geometry.Rect
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.firebase.FirestoreFolioRepository
+import com.example.data.firebase.FirestoreFocusSessionDoc
+import com.example.data.firebase.FirestoreNoteDoc
 import com.example.data.model.AiThemePreset
 import com.example.data.model.DockTab
 import com.example.data.model.ExportFormat
@@ -18,11 +21,14 @@ import com.example.data.model.NoteEntity
 import com.example.data.model.SortOrder
 import com.example.data.repository.FolioRepository
 import com.example.platform.ai.FolioAiService
+import com.example.platform.ai.PosterArtStyle
 import com.example.platform.export.ExportResult
 import com.example.platform.export.NoteExportEngine
 import com.example.platform.focus.FocusTimerRuntime
 import com.example.platform.focus.FocusTimerService
 import com.example.platform.notifications.ReminderScheduler
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -31,12 +37,21 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 private const val AI_TAG = "FolioAiViewModel"
+private const val SYNC_TAG = "FolioSyncViewModel"
+
+sealed interface CloudStreamState<out T> {
+    data object Loading : CloudStreamState<Nothing>
+    data class Success<T>(val data: T) : CloudStreamState<T>
+    data class Error(val message: String) : CloudStreamState<Nothing>
+}
 
 sealed interface AiEditorialState {
     data object Idle : AiEditorialState
@@ -50,6 +65,12 @@ sealed interface AiThemeGenState {
     data object Idle : AiThemeGenState
     data object Loading : AiThemeGenState
     data class Error(val message: String) : AiThemeGenState
+}
+
+sealed interface AiCoverGenState {
+    data object Idle : AiCoverGenState
+    data class Loading(val noteId: String, val styleLabel: String) : AiCoverGenState
+    data class Error(val noteId: String, val message: String) : AiCoverGenState
 }
 
 sealed interface ActiveSheet {
@@ -68,13 +89,20 @@ data class FolioUiState(
     val settings: FolioSettings = FolioSettings(),
     val focusSessionCount: Int = 0,
     val focusTotalMinutes: Int = 0,
-    val focusRuntime: FocusTimerRuntime = FocusTimerRuntime()
+    val focusRuntime: FocusTimerRuntime = FocusTimerRuntime(),
+    val isCloudLoading: Boolean = true,
+    val cloudSyncError: String? = null
 )
 
-class FolioViewModel(application: Application) : AndroidViewModel(application) {
+class FolioViewModel(
+    private val appContext: Context,
+    private val repository: FolioRepository,
+    private val cloudRepository: FirestoreFolioRepository,
+    private val currentUserId: String,
+    val accountEmail: String?,
+    val accountDisplayName: String?
+) : ViewModel() {
 
-    private val appContext = application.applicationContext
-    private val repository = FolioRepository(appContext)
     private val aiService = FolioAiService()
 
     private val _aiEditorialState = MutableStateFlow<AiEditorialState>(AiEditorialState.Idle)
@@ -83,29 +111,84 @@ class FolioViewModel(application: Application) : AndroidViewModel(application) {
     private val _aiThemeGenState = MutableStateFlow<AiThemeGenState>(AiThemeGenState.Idle)
     val aiThemeGenState: StateFlow<AiThemeGenState> = _aiThemeGenState.asStateFlow()
 
+    private val _aiCoverGenState = MutableStateFlow<AiCoverGenState>(AiCoverGenState.Idle)
+    val aiCoverGenState: StateFlow<AiCoverGenState> = _aiCoverGenState.asStateFlow()
+
     private var aiEditorialJob: Job? = null
+    private var aiCoverJob: Job? = null
+
+    // Two-tier Flow error handling: unwrap CancellationException -> FirebaseFirestoreException
+    private val cloudNotesFlow: StateFlow<CloudStreamState<List<FirestoreNoteDoc>>> =
+        cloudRepository.observeNotes(currentUserId)
+            .map<List<FirestoreNoteDoc>, CloudStreamState<List<FirestoreNoteDoc>>> {
+                CloudStreamState.Success(it)
+            }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val rootError = firestoreError ?: error
+                Log.w(SYNC_TAG, "Error observing cloud notes", rootError)
+                emit(CloudStreamState.Error(rootError.localizedMessage ?: "Failed to sync notes"))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000L),
+                initialValue = CloudStreamState.Loading
+            )
+
+    private val cloudSessionsFlow: StateFlow<CloudStreamState<List<FirestoreFocusSessionDoc>>> =
+        cloudRepository.observeFocusSessions(currentUserId)
+            .map<List<FirestoreFocusSessionDoc>, CloudStreamState<List<FirestoreFocusSessionDoc>>> {
+                CloudStreamState.Success(it)
+            }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val rootError = firestoreError ?: error
+                Log.w(SYNC_TAG, "Error observing cloud focus sessions", rootError)
+                emit(CloudStreamState.Error(rootError.localizedMessage ?: "Failed to sync focus history"))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000L),
+                initialValue = CloudStreamState.Loading
+            )
 
     val dataState: StateFlow<FolioUiState> = combine(
-        repository.notesFlow,
+        cloudNotesFlow,
+        repository.localCustomCoversFlow,
         repository.settingsFlow,
-        repository.focusSessionCountFlow,
-        repository.focusTotalMinutesFlow,
+        cloudSessionsFlow,
         FocusTimerService.runtimeFlow
-    ) { notes, settings, sessions, totalMins, runtime ->
-        val sorted = when (settings.sortOrder) {
-            SortOrder.NEWEST -> notes.sortedByDescending { it.createdAt }
-            SortOrder.AZ -> notes.sortedBy { it.title.lowercase() }
+    ) { notesState, localCovers, settings, sessionsState, runtime ->
+        val noteDocs = (notesState as? CloudStreamState.Success)?.data.orEmpty()
+        val mappedNotes = noteDocs.map { doc ->
+            doc.toNoteEntity(customCoverPath = localCovers[doc.id])
         }
+        val sorted = when (settings.sortOrder) {
+            SortOrder.NEWEST -> mappedNotes.sortedByDescending { it.createdAt }
+            SortOrder.AZ -> mappedNotes.sortedBy { it.title.lowercase() }
+        }
+        val sessionDocs = (sessionsState as? CloudStreamState.Success)?.data.orEmpty()
+        val syncError = (notesState as? CloudStreamState.Error)?.message
+            ?: (sessionsState as? CloudStreamState.Error)?.message
+
         FolioUiState(
             notes = sorted,
             settings = settings,
-            focusSessionCount = sessions,
-            focusTotalMinutes = totalMins,
-            focusRuntime = runtime
+            focusSessionCount = sessionDocs.size,
+            focusTotalMinutes = sessionDocs.sumOf { it.durationMinutes.toInt() },
+            focusRuntime = runtime,
+            isCloudLoading = notesState is CloudStreamState.Loading,
+            cloudSyncError = syncError
         )
     }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
+        started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = FolioUiState()
     )
 
@@ -140,10 +223,49 @@ class FolioViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            repository.ensureSeeded()
             val s = repository.settingsStore.getSettingsOnce()
             val goal = FolioAssets.focusGoals.getOrElse(s.focusGoalIdx) { "Sketch" }
             FocusTimerService.syncIdleConfig(goal, s.focusMinutes)
+
+            val initialName = accountDisplayName?.takeIf { it.isNotBlank() }
+                ?: s.username.ifBlank { "raw_dev" }
+            cloudRepository.ensureProfileAndSeedNotes(initialName, s).onFailure { err ->
+                Log.w(SYNC_TAG, "Initial cloud profile/seed failed", err)
+            }
+        }
+
+        // Keep local appearance & profile synced with user's cloud profile document
+        viewModelScope.launch {
+            cloudRepository.observeUserProfile(currentUserId)
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    Log.w(SYNC_TAG, "Profile sync error", firestoreError ?: error)
+                }
+                .collect { profile ->
+                    if (profile != null) {
+                        val local = repository.settingsStore.getSettingsOnce()
+                        if (local.username != profile.username || local.avatar != profile.avatar) {
+                            repository.updateProfile(profile.username, profile.avatar, local.customAvatarPath)
+                        }
+                        if (local.themeName != profile.themeName ||
+                            local.themeAccentHex != profile.themeAccentHex ||
+                            local.themeBgHex != profile.themeBgHex
+                        ) {
+                            repository.updateTheme(profile.themeName, profile.themeAccentHex, profile.themeBgHex)
+                        }
+                        if (local.fontKey != profile.fontKey && local.fontKey != "custom") {
+                            repository.updateFont(profile.fontKey, profile.fontLabel, null)
+                        }
+                        val cloudSort = SortOrder.entries.firstOrNull { it.key == profile.sortOrder }
+                            ?: SortOrder.NEWEST
+                        if (local.sortOrder != cloudSort) {
+                            repository.updateSortOrder(cloudSort)
+                        }
+                    }
+                }
         }
     }
 
@@ -222,9 +344,7 @@ class FolioViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(AI_TAG, "Gemini editorial generation timed out", e)
-                _aiEditorialState.value = AiEditorialState.Error(
-                    "Gemini timed out. Please try again."
-                )
+                _aiEditorialState.value = AiEditorialState.Error("Gemini timed out. Please try again.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -248,9 +368,14 @@ class FolioViewModel(application: Application) : AndroidViewModel(application) {
             "${note.body.trimEnd()}\n\n${generatedText.trim()}"
         }
         viewModelScope.launch {
-            repository.updateNote(note.copy(body = nextBody))
-            clearAiEditorialState()
-            showToast(if (replaceBody) "Note Updated with Gemini ✓" else "Appended to Note ✓")
+            cloudRepository.updateNoteContent(note.id, note.title, nextBody)
+                .onSuccess {
+                    clearAiEditorialState()
+                    showToast(if (replaceBody) "Note Updated with Gemini ✓" else "Appended to Note ✓")
+                }
+                .onFailure {
+                    showToast("Sync failed · Try again")
+                }
         }
     }
 
@@ -261,6 +386,7 @@ class FolioViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val palette = aiService.generateThemePalette(appContext, moodPrompt, imageUri)
                 repository.updateTheme(palette.name, palette.accentHex, palette.bgHex)
+                cloudRepository.syncTheme(palette.name, palette.accentHex, palette.bgHex)
                 _aiThemeGenState.value = AiThemeGenState.Idle
                 _activeSheet.value = ActiveSheet.None
                 showToast("Gemini Theme · ${palette.name}")
@@ -278,21 +404,88 @@ class FolioViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // Gemini Cinematic Poster Cover Generator (gemini-nano-banana-2.1)
+    fun generateNotePosterCover(
+        note: NoteEntity,
+        style: PosterArtStyle,
+        customDirection: String = ""
+    ) {
+        aiCoverJob?.cancel()
+        aiCoverJob = viewModelScope.launch {
+            _aiCoverGenState.value = AiCoverGenState.Loading(note.id, style.label)
+            try {
+                val bitmap = aiService.generateNotePosterCover(
+                    noteTitle = note.title,
+                    noteCategory = note.category,
+                    noteBody = note.body,
+                    style = style,
+                    customDirection = customDirection
+                )
+                val savedPath = repository.saveGeneratedCoverBitmap(bitmap, note.id)
+                bitmap.recycle()
+                if (savedPath != null) {
+                    repository.setLocalCustomCoverPath(note.id, savedPath)
+                    _aiCoverGenState.value = AiCoverGenState.Idle
+                    showToast("AI Poster Cover Ready ✓")
+                } else {
+                    _aiCoverGenState.value = AiCoverGenState.Error(
+                        note.id,
+                        "Could not save generated poster image."
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(AI_TAG, "AI poster generation timed out after 60s", e)
+                _aiCoverGenState.value = AiCoverGenState.Error(
+                    note.id,
+                    "Poster generation timed out after 60 seconds. Please try again."
+                )
+            } catch (e: QuotaExceededException) {
+                Log.e(AI_TAG, "AI poster quota exceeded", e)
+                _aiCoverGenState.value = AiCoverGenState.Error(
+                    note.id,
+                    "Image generation quota reached. Ensure Firebase Blaze billing & rate limits allow image generation."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(AI_TAG, "AI poster generation failed", e)
+                _aiCoverGenState.value = AiCoverGenState.Error(
+                    note.id,
+                    e.localizedMessage ?: "Poster generation failed."
+                )
+            }
+        }
+    }
+
+    fun clearAiCoverError() {
+        if (_aiCoverGenState.value is AiCoverGenState.Error) {
+            _aiCoverGenState.value = AiCoverGenState.Idle
+        }
+    }
+
     fun createNote(title: String, category: String, coverId: String, body: String) {
         viewModelScope.launch {
-            val created = repository.createNote(title, category, coverId, body)
-            _activeSheet.value = ActiveSheet.None
-            _activeTab.value = DockTab.HOME
-            _homeFilter.value = HomeFilter.ALL
-            _activeDeckIndex.value = 0
-            showToast("Note Created ✓")
-            openNote(created.id)
+            cloudRepository.createNote(title, category, coverId, body)
+                .onSuccess { created ->
+                    _activeSheet.value = ActiveSheet.None
+                    _activeTab.value = DockTab.HOME
+                    _homeFilter.value = HomeFilter.ALL
+                    _activeDeckIndex.value = 0
+                    showToast("Note Synced to Cloud ✓")
+                    openNote(created.id)
+                }
+                .onFailure {
+                    showToast("Could not create note · Check connection")
+                }
         }
     }
 
     fun updateNoteContent(note: NoteEntity, newTitle: String, newBody: String) {
         viewModelScope.launch {
-            repository.updateNote(note.copy(title = newTitle, body = newBody))
+            cloudRepository.updateNoteContent(note.id, newTitle, newBody)
+                .onFailure {
+                    showToast("Could not save changes")
+                }
         }
     }
 
@@ -308,15 +501,23 @@ class FolioViewModel(application: Application) : AndroidViewModel(application) {
             else -> return
         }
         viewModelScope.launch {
-            repository.updateNote(note.copy(body = lines.joinToString("\n")))
+            cloudRepository.updateNoteContent(note.id, note.title, lines.joinToString("\n"))
+                .onFailure {
+                    showToast("Could not update checklist")
+                }
         }
     }
 
     fun togglePin(note: NoteEntity) {
         viewModelScope.launch {
             val next = !note.pinned
-            repository.updateNote(note.copy(pinned = next))
-            showToast(if (next) "Pinned to Deck ★" else "Unpinned")
+            cloudRepository.updateNotePinned(note.id, next)
+                .onSuccess {
+                    showToast(if (next) "Pinned to Deck ★" else "Unpinned")
+                }
+                .onFailure {
+                    showToast("Could not update pin")
+                }
         }
     }
 
@@ -325,8 +526,13 @@ class FolioViewModel(application: Application) : AndroidViewModel(application) {
         val idx = cats.indexOf(note.category)
         val nextCat = cats[(idx + 1).mod(cats.size)]
         viewModelScope.launch {
-            repository.updateNote(note.copy(category = nextCat))
-            showToast("Category · $nextCat")
+            cloudRepository.updateNoteCategory(note.id, nextCat)
+                .onSuccess {
+                    showToast("Category · $nextCat")
+                }
+                .onFailure {
+                    showToast("Could not update category")
+                }
         }
     }
 
@@ -335,8 +541,14 @@ class FolioViewModel(application: Application) : AndroidViewModel(application) {
         val idx = covers.indexOfFirst { it.id == note.coverId }
         val nextCover = covers[(idx + 1).mod(covers.size)]
         viewModelScope.launch {
-            repository.updateNote(note.copy(coverId = nextCover.id, customCoverPath = null))
-            showToast("Cover · ${nextCover.name}")
+            repository.setLocalCustomCoverPath(note.id, null)
+            cloudRepository.updateNoteCoverId(note.id, nextCover.id)
+                .onSuccess {
+                    showToast("Cover · ${nextCover.name}")
+                }
+                .onFailure {
+                    showToast("Could not update cover")
+                }
         }
     }
 
@@ -344,7 +556,7 @@ class FolioViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val savedPath = repository.saveCustomCover(uri, note.id)
             if (savedPath != null) {
-                repository.updateNote(note.copy(customCoverPath = savedPath))
+                repository.setLocalCustomCoverPath(note.id, savedPath)
                 showToast("Custom Cover Set ✓")
             } else {
                 showToast("Could not load image")
@@ -354,12 +566,18 @@ class FolioViewModel(application: Application) : AndroidViewModel(application) {
 
     fun confirmDeleteNote(noteId: String) {
         viewModelScope.launch {
-            repository.deleteNote(noteId)
-            _activeSheet.value = ActiveSheet.None
-            if (_selectedNoteId.value == noteId) {
-                _selectedNoteId.value = null
-            }
-            showToast("Note Deleted")
+            cloudRepository.deleteNote(noteId)
+                .onSuccess {
+                    repository.setLocalCustomCoverPath(noteId, null)
+                    _activeSheet.value = ActiveSheet.None
+                    if (_selectedNoteId.value == noteId) {
+                        _selectedNoteId.value = null
+                    }
+                    showToast("Note Deleted")
+                }
+                .onFailure {
+                    showToast("Could not delete note")
+                }
         }
     }
 
@@ -441,8 +659,9 @@ class FolioViewModel(application: Application) : AndroidViewModel(application) {
     fun saveProfile(username: String, avatar: String, customAvatarPath: String?) {
         viewModelScope.launch {
             repository.updateProfile(username, avatar, customAvatarPath)
+            cloudRepository.syncProfileFields(username, avatar)
             _activeSheet.value = ActiveSheet.None
-            showToast("Profile Updated ✓")
+            showToast("Profile Synced ✓")
         }
     }
 
@@ -477,6 +696,7 @@ class FolioViewModel(application: Application) : AndroidViewModel(application) {
     fun selectFontPreset(key: String, label: String) {
         viewModelScope.launch {
             repository.updateFont(key, label, null)
+            cloudRepository.syncFont(key, label)
             showToast("Font · $label")
         }
     }
@@ -496,6 +716,7 @@ class FolioViewModel(application: Application) : AndroidViewModel(application) {
     fun selectAiThemePreset(preset: AiThemePreset) {
         viewModelScope.launch {
             repository.updateTheme(preset.name, preset.accentHex, preset.bgHex)
+            cloudRepository.syncTheme(preset.name, preset.accentHex, preset.bgHex)
             showToast("Theme · ${preset.name}")
         }
     }
@@ -523,6 +744,7 @@ class FolioViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             repository.updateTheme(parsed.first, parsed.second, parsed.third)
+            cloudRepository.syncTheme(parsed.first, parsed.second, parsed.third)
             _activeSheet.value = ActiveSheet.None
             showToast("Applied · ${parsed.first}")
         }
@@ -532,6 +754,7 @@ class FolioViewModel(application: Application) : AndroidViewModel(application) {
     fun resetThemeToDefault() {
         viewModelScope.launch {
             repository.updateTheme("Warm Cream", "#EDE8D0", "#000000")
+            cloudRepository.syncTheme("Warm Cream", "#EDE8D0", "#000000")
             showToast("Theme Reset · Warm Cream")
         }
     }
@@ -551,15 +774,21 @@ class FolioViewModel(application: Application) : AndroidViewModel(application) {
     fun updateSortOrder(order: SortOrder) {
         viewModelScope.launch {
             repository.updateSortOrder(order)
+            cloudRepository.syncSortOrder(order)
             showToast(if (order == SortOrder.NEWEST) "Sorted · Newest" else "Sorted · A–Z")
         }
     }
 
     fun resetDemoNotes() {
         viewModelScope.launch {
-            repository.resetDemoNotes()
-            _activeDeckIndex.value = 0
-            showToast("Demo Notes Restored ✓")
+            cloudRepository.resetDemoNotes()
+                .onSuccess {
+                    _activeDeckIndex.value = 0
+                    showToast("Demo Notes Restored to Cloud ✓")
+                }
+                .onFailure {
+                    showToast("Could not restore demo notes")
+                }
         }
     }
 }

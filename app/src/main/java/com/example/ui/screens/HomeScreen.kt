@@ -2,9 +2,8 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -43,11 +42,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,6 +54,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -63,6 +62,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -75,8 +75,10 @@ import com.example.R
 import com.example.data.model.HomeFilter
 import com.example.data.model.NoteEntity
 import com.example.ui.components.AmbientHeaderGlow
+import com.example.ui.components.FolioSprings
 import com.example.ui.components.LiquidGlassPill
 import com.example.ui.components.NoteCoverImage
+import com.example.ui.components.iosSpringPress
 import com.example.ui.theme.LocalFolioTokens
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -94,6 +96,7 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalFolioTokens.current
+    val haptic = LocalHapticFeedback.current
     val filteredNotes = remember(notes, filter) {
         when (filter) {
             HomeFilter.PINNED -> notes.filter { it.pinned }
@@ -112,35 +115,24 @@ fun HomeScreen(
         onIndexChange(target.toInt())
     }
 
-    // Smoothly interpolated ambient glow color based on continuous deck scroll position
-    val ambientColor = remember(filteredNotes, deckScroll.value) {
-        if (filteredNotes.isEmpty()) {
-            Color(132, 144, 140)
-        } else {
-            val clamped = deckScroll.value.coerceIn(0f, (filteredNotes.size - 1).toFloat())
-            val i0 = clamped.toInt().coerceIn(0, filteredNotes.lastIndex)
-            val i1 = (i0 + 1).coerceIn(0, filteredNotes.lastIndex)
-            val frac = clamped - i0
-            val c0 = filteredNotes[i0].coverRgb()
-            val c1 = filteredNotes[i1].coverRgb()
-            Color(
-                red = (c0.first + (c1.first - c0.first) * frac).roundToInt().coerceIn(0, 255),
-                green = (c0.second + (c1.second - c0.second) * frac).roundToInt().coerceIn(0, 255),
-                blue = (c0.third + (c1.third - c0.third) * frac).roundToInt().coerceIn(0, 255)
-            )
+    // Only recomposes when the nearest integer card index changes (zero per-frame recomposition!)
+    val currentCardIndex by remember(filteredNotes.size) {
+        derivedStateOf {
+            deckScroll.value.roundToInt().coerceIn(0, (filteredNotes.size - 1).coerceAtLeast(0))
         }
     }
 
-    val frontNote = filteredNotes.getOrNull(
-        deckScroll.value.roundToInt().coerceIn(0, (filteredNotes.size - 1).coerceAtLeast(0))
-    )
+    val frontNote = filteredNotes.getOrNull(currentCardIndex)
+    val ambientColor = remember(frontNote?.id, frontNote?.coverId) {
+        val rgb = frontNote?.coverRgb() ?: Triple(132, 144, 140)
+        Color(rgb.first, rgb.second, rgb.third)
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(tokens.background)
     ) {
-        // Dynamic Ambient Header Glow tinted by active cover RGB
         AmbientHeaderGlow(
             glowColor = ambientColor,
             height = 250.dp,
@@ -152,13 +144,14 @@ fun HomeScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-            // Curved Folder Tab Header + Animated Cutout
             CurvedFolderTabHeader(
                 activeFilter = filter,
-                onSelectFilter = onFilterChange
+                onSelectFilter = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onFilterChange(it)
+                }
             )
 
-            // Black body sheet rising seamlessly from the curved folder cutout
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -166,7 +159,7 @@ fun HomeScreen(
                     .padding(horizontal = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Giant Bold Date Header cross-fading to front card
+                // Giant Bold Date Header with smooth iOS Odometer Vertical Cross-Slide
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -176,8 +169,9 @@ fun HomeScreen(
                     AnimatedContent(
                         targetState = frontNote?.dateLabel ?: "FOLIO",
                         transitionSpec = {
-                            (fadeIn(tween(tokens.durationMs(220))) + slideInVertically { it / 4 }) togetherWith
-                                (fadeOut(tween(tokens.durationMs(160))) + slideOutVertically { -it / 4 })
+                            val d = tokens.durationMs(240)
+                            (slideInVertically(tween(d)) { it / 2 } + fadeIn(tween(d))) togetherWith
+                                (slideOutVertically(tween(d)) { -it / 2 } + fadeOut(tween(d / 2)))
                         },
                         label = "hero_date_transition"
                     ) { dateText ->
@@ -201,7 +195,6 @@ fun HomeScreen(
                             .padding(bottom = 110.dp)
                     )
                 } else {
-                    // 60fps 3D Perspective Card Stack + right edge vertical pill dots
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -212,16 +205,15 @@ fun HomeScreen(
                         PerspectiveCardDeck(
                             notes = filteredNotes,
                             deckScroll = deckScroll,
+                            activeIdx = currentCardIndex,
                             onIndexSettled = onIndexChange,
                             onOpenNote = onOpenNote,
                             onScrollToIndex = { targetIdx ->
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 scope.launch {
                                     deckScroll.animateTo(
                                         targetValue = targetIdx.toFloat(),
-                                        animationSpec = spring(
-                                            stiffness = Spring.StiffnessMediumLow,
-                                            dampingRatio = 0.82f
-                                        )
+                                        animationSpec = FolioSprings.iosFluid(tokens.animSpeed)
                                     )
                                     onIndexChange(targetIdx)
                                 }
@@ -229,15 +221,15 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxSize()
                         )
 
-                        // Floating Vertical Pill Dot Indicator on right edge
                         DeckVerticalDots(
                             count = filteredNotes.size,
-                            activeIndex = deckScroll.value.roundToInt().coerceIn(0, filteredNotes.lastIndex),
+                            activeIndex = currentCardIndex,
                             onSelect = { idx ->
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 scope.launch {
                                     deckScroll.animateTo(
                                         targetValue = idx.toFloat(),
-                                        animationSpec = spring(stiffness = 340f, dampingRatio = 0.82f)
+                                        animationSpec = FolioSprings.iosFluid(tokens.animSpeed)
                                     )
                                     onIndexChange(idx)
                                 }
@@ -266,7 +258,7 @@ private fun CurvedFolderTabHeader(
     }
     val cutoutCenter by animateFloatAsState(
         targetValue = targetFraction,
-        animationSpec = spring(stiffness = 380f, dampingRatio = 0.82f),
+        animationSpec = FolioSprings.iosSnappy(tokens.animSpeed),
         label = "folder_cutout_center"
     )
 
@@ -276,7 +268,6 @@ private fun CurvedFolderTabHeader(
             .height(62.dp)
             .padding(top = 6.dp)
     ) {
-        // Curved Folder Canvas Cutout rising seamlessly into background sheet
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
@@ -323,7 +314,6 @@ private fun CurvedFolderTabHeader(
             drawPath(path = path, color = tokens.background)
         }
 
-        // 3 Pill Tabs sitting cleanly in the folder cutout header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -370,6 +360,7 @@ private fun FolderTabPill(
     Box(
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
+            .iosSpringPress(pressedScale = 0.93f)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -414,16 +405,24 @@ private fun FolderTabPill(
     }
 }
 
+/**
+ * Low-end optimized 60fps 3D Perspective Card Deck:
+ * - Culls cards outside [activeIdx - 2, activeIdx + 2]
+ * - Defers deckScroll.value reads into GPU graphicsLayer lambda (zero per-frame recompositions during drag!)
+ */
 @Composable
 private fun PerspectiveCardDeck(
     notes: List<NoteEntity>,
     deckScroll: Animatable<Float, *>,
+    activeIdx: Int,
     onIndexSettled: (Int) -> Unit,
     onOpenNote: (String, Rect?) -> Unit,
     onScrollToIndex: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val tokens = LocalFolioTokens.current
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val deadZonePx = with(density) { 12.dp.toPx() }
     val stepPx = with(density) { 215.dp.toPx() }
     val scope = rememberCoroutineScope()
@@ -431,7 +430,7 @@ private fun PerspectiveCardDeck(
 
     Box(
         modifier = modifier
-            .pointerInput(notes.size) {
+            .pointerInput(notes.size, tokens.animSpeed) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val velocityTracker = VelocityTracker()
@@ -452,25 +451,31 @@ private fun PerspectiveCardDeck(
                         if (isDragging) {
                             change.consume()
                             velocityTracker.addPosition(change.uptimeMillis, change.position)
-                            val nextVal = (deckScroll.value - deltaY / stepPx)
-                                .coerceIn(-0.35f, (notes.lastIndex + 0.35f).coerceAtLeast(0.35f))
-                            scope.launch { deckScroll.snapTo(nextVal) }
+                            val raw = deckScroll.value - deltaY / stepPx
+                            val maxIdx = notes.lastIndex.toFloat().coerceAtLeast(0f)
+                            // Soft iOS elastic rubber-band resistance past first/last card
+                            val bounded = when {
+                                raw < 0f -> raw * 0.35f
+                                raw > maxIdx -> maxIdx + (raw - maxIdx) * 0.35f
+                                else -> raw
+                            }.coerceIn(-0.35f, maxIdx + 0.35f)
+                            scope.launch { deckScroll.snapTo(bounded) }
                         }
                     }
 
                     if (isDragging) {
                         val velY = velocityTracker.calculateVelocity().y
-                        val momentum = (-velY / 2600f).coerceIn(-1.2f, 1.2f)
+                        val momentum = (-velY / 2400f).coerceIn(-1.25f, 1.25f)
                         val targetIdx = (deckScroll.value + momentum)
                             .roundToInt()
                             .coerceIn(0, notes.lastIndex)
+                        if (targetIdx != activeIdx) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
                         scope.launch {
                             deckScroll.animateTo(
                                 targetValue = targetIdx.toFloat(),
-                                animationSpec = spring(
-                                    stiffness = 340f,
-                                    dampingRatio = 0.80f
-                                )
+                                animationSpec = FolioSprings.iosFluid(tokens.animSpeed)
                             )
                             onIndexSettled(targetIdx)
                         }
@@ -479,54 +484,49 @@ private fun PerspectiveCardDeck(
             },
         contentAlignment = Alignment.Center
     ) {
-        val currentScroll = deckScroll.value
-        val activeIdx = currentScroll.roundToInt().coerceIn(0, notes.lastIndex)
+        val visibleStart = (activeIdx - 2).coerceAtLeast(0)
+        val visibleEnd = (activeIdx + 2).coerceAtMost(notes.lastIndex)
 
-        notes.forEachIndexed { idx, note ->
-            val rel = idx - currentScroll
-            if (abs(rel) <= 3.2f) {
-                val zOrder = 10f - abs(rel)
-                val cardScale = (1f - abs(rel) * 0.085f).coerceIn(0.72f, 1f)
-                val translateYDp = when {
-                    rel >= 0f -> rel * 44f
-                    else -> rel * 76f
-                }
-                val rotX = (rel * -9.5f).coerceIn(-28f, 28f)
-                val cardAlpha = (1f - abs(rel) * 0.28f).coerceIn(0.18f, 1f)
-                val isFront = idx == activeIdx
+        for (idx in visibleStart..visibleEnd) {
+            val note = notes[idx]
+            val isFront = idx == activeIdx
+            val zOrder = 10f - abs(idx - activeIdx)
 
-                DeckEditorialCard(
-                    note = note,
-                    index = idx,
-                    totalCount = notes.size,
-                    isFront = isFront,
-                    onTapCard = {
-                        if (isFront) {
-                            onOpenNote(note.id, cardRects[note.id])
-                        } else {
-                            onScrollToIndex(idx)
-                        }
-                    },
-                    onOpenNoteButton = {
+            DeckEditorialCard(
+                note = note,
+                index = idx,
+                totalCount = notes.size,
+                isFront = isFront,
+                onTapCard = {
+                    if (isFront) {
                         onOpenNote(note.id, cardRects[note.id])
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth(0.92f)
-                        .height(430.dp)
-                        .zIndex(zOrder)
-                        .onGloballyPositioned { coords ->
-                            cardRects[note.id] = coords.boundsInRoot()
-                        }
-                        .graphicsLayer {
-                            cameraDistance = 14f * density.density
-                            scaleX = cardScale
-                            scaleY = cardScale
-                            translationY = translateYDp.dp.toPx()
-                            rotationX = rotX
-                            alpha = cardAlpha
-                        }
-                )
-            }
+                    } else {
+                        onScrollToIndex(idx)
+                    }
+                },
+                onOpenNoteButton = {
+                    onOpenNote(note.id, cardRects[note.id])
+                },
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .height(430.dp)
+                    .zIndex(zOrder)
+                    .onGloballyPositioned { coords ->
+                        cardRects[note.id] = coords.boundsInRoot()
+                    }
+                    .graphicsLayer {
+                        val rel = idx - deckScroll.value
+                        val absRel = abs(rel)
+                        cameraDistance = 14f * density.density
+                        val cardScale = (1f - absRel * 0.082f).coerceIn(0.72f, 1f)
+                        val translateYDp = if (rel >= 0f) rel * 44f else rel * 76f
+                        scaleX = cardScale
+                        scaleY = cardScale
+                        translationY = translateYDp.dp.toPx()
+                        rotationX = (rel * -9.5f).coerceIn(-28f, 28f)
+                        alpha = (1f - absRel * 0.28f).coerceIn(0.18f, 1f)
+                    }
+            )
         }
     }
 }
@@ -561,7 +561,6 @@ private fun DeckEditorialCard(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Subtle dark editorial vignette for razor-sharp contrast
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -583,7 +582,6 @@ private fun DeckEditorialCard(
                 .padding(18.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Pills Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -639,7 +637,6 @@ private fun DeckEditorialCard(
                 }
             }
 
-            // Bottom Editorial Metadata, Title, Preview & Action Bar
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "${note.fullDate.uppercase()} · ${note.wordCount} WORDS",
@@ -720,7 +717,7 @@ private fun DeckVerticalDots(
     Column(
         modifier = modifier
             .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.45f))
+            .background(Color.Black.copy(alpha = 0.48f))
             .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
             .padding(vertical = 8.dp, horizontal = 5.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -728,10 +725,15 @@ private fun DeckVerticalDots(
     ) {
         repeat(count) { idx ->
             val active = idx == activeIndex
+            val dotHeight by animateDpAsState(
+                targetValue = if (active) 20.dp else 6.dp,
+                animationSpec = FolioSprings.iosBouncy(tokens.animSpeed),
+                label = "dot_h_$idx"
+            )
             Box(
                 modifier = Modifier
                     .width(5.dp)
-                    .height(if (active) 18.dp else 6.dp)
+                    .height(dotHeight)
                     .clip(CircleShape)
                     .background(if (active) tokens.accent else Color.White.copy(alpha = 0.34f))
                     .clickable(
